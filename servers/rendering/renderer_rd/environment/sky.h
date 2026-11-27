@@ -236,7 +236,7 @@ public:
 	struct SkyMaterialData : public RendererRD::MaterialStorage::MaterialData {
 		SkyShaderData *shader_data = nullptr;
 		RID uniform_set;
-		bool uniform_set_updated;
+		bool uniform_set_updated = false;
 
 		virtual void set_render_priority(int p_priority) {}
 		virtual void set_next_pass(RID p_pass) {}
@@ -269,6 +269,8 @@ public:
 		int processing_layer = 0;
 		Sky *dirty_list = nullptr;
 		float baked_exposure = 1.0;
+		float baked_brightness = 1.0;
+		bool has_baked_radiance = false;
 
 		// State to track when radiance octmap needs updating.
 		SkyMaterialData *prev_material = nullptr;

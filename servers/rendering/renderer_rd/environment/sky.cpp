@@ -510,6 +510,7 @@ void SkyRD::Sky::free() {
 		RD::get_singleton()->free_rid(radiance);
 		radiance = RID();
 	}
+	has_baked_radiance = false;
 	reflection.clear_reflection_data();
 
 	if (uniform_buffer.is_valid()) {
@@ -599,6 +600,7 @@ bool SkyRD::Sky::set_radiance_size(int p_radiance_size) {
 		RD::get_singleton()->free_rid(radiance);
 		radiance = RID();
 	}
+	has_baked_radiance = false;
 	reflection.clear_reflection_data();
 
 	return true;
@@ -624,6 +626,7 @@ bool SkyRD::Sky::set_mode(RSE::SkyMode p_mode) {
 		RD::get_singleton()->free_rid(radiance);
 		radiance = RID();
 	}
+	has_baked_radiance = false;
 	reflection.clear_reflection_data();
 
 	return true;
@@ -1019,6 +1022,7 @@ void SkyRD::setup_sky(const RenderDataRD *p_render_data, const Size2i p_screen_s
 					RD::get_singleton()->free_rid(sky->radiance);
 					sky->radiance = RID();
 				}
+				sky->has_baked_radiance = false;
 				sky->reflection.clear_reflection_data();
 			}
 		} else {
@@ -1272,6 +1276,13 @@ void SkyRD::update_radiance_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, 
 
 	int max_processing_layer = sky_use_octmap_array ? sky->reflection.layers.size() : sky->reflection.layers[0].mipmaps.size();
 
+	if (!sky->has_baked_radiance || !Math::is_equal_approx(sky->baked_exposure, p_luminance_multiplier) || !Math::is_equal_approx(sky->baked_brightness, p_brightness_multiplier)) {
+		if (!sky->has_baked_radiance || Math::abs(sky->baked_brightness - p_brightness_multiplier) > 0.01f * MAX(1.0f, Math::abs(p_brightness_multiplier))) {
+			update_single_frame = true;
+		}
+		sky->reflection.dirty = true;
+	}
+
 	// Update radiance octmap
 	if (sky->reflection.dirty && (sky->processing_layer >= max_processing_layer || update_single_frame)) {
 		Projection cm;
@@ -1355,6 +1366,8 @@ void SkyRD::update_radiance_buffers(Ref<RenderSceneBuffersRD> p_render_buffers, 
 			sky->processing_layer = 1;
 		}
 		sky->baked_exposure = p_luminance_multiplier;
+		sky->baked_brightness = p_brightness_multiplier;
+		sky->has_baked_radiance = true;
 		sky->reflection.dirty = false;
 
 	} else {
