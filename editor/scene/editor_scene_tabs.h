@@ -50,6 +50,8 @@ public:
 	enum {
 		SCENE_SAVE_SCENE = 1000, // Prevents conflicts with EditorNode options.
 		SCENE_SAVE_AS_SCENE,
+		SCENE_NEW_INHERITED,
+		SCENE_COPY_PATH,
 		SCENE_SHOW_IN_FILESYSTEM,
 		SCENE_RUN,
 		SCENE_SET_AS_MAIN_SCENE,
@@ -73,6 +75,8 @@ private:
 	TextureRect *tab_preview = nullptr;
 
 	int last_hovered_tab = -1;
+	int last_synced_tab = -1;
+	int last_synced_count = -1;
 
 	void _scene_tab_changed(int p_tab);
 	void _scene_tab_script_edited(int p_tab);
@@ -80,6 +84,7 @@ private:
 	void _scene_tab_hovered(int p_tab);
 	void _scene_tab_exit();
 	void _scene_tab_input(const Ref<InputEvent> &p_input);
+	void _scene_tab_add_input(const Ref<InputEvent> &p_input);
 	void _scene_tabs_resized();
 
 	void _update_tab_titles();
@@ -89,7 +94,7 @@ private:
 	// showing that scene, so that letting it go on a pane opens it there. See
 	// EditorPane::PanelDrop for the two keys that make the second.
 	Variant _tabs_get_drag_data(const Point2 &p_point);
-	void _update_context_menu();
+	void _update_context_menu(int p_tab_id);
 	void _custom_menu_option(int p_option);
 	void _update_scene_list();
 

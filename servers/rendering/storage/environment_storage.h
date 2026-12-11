@@ -169,15 +169,28 @@ private:
 		int hddagi_cascades = 4;
 		float hddagi_min_cell_size = 0.2;
 		bool hddagi_filter_probes = true;
-		bool hddagi_filter_reflection = false;
-		bool hddagi_filter_ambient = false;
+		bool hddagi_filter_reflection = true;
+		bool hddagi_filter_ambient = true;
 		float hddagi_bounce_feedback = 1.0;
 		bool hddagi_read_sky_light = true;
 		float hddagi_energy = 1.0;
 		float hddagi_normal_bias = 1.1;
 		float hddagi_reflection_bias = 2.0;
-		float hddagi_probe_bias = 2.0;
+		float hddagi_probe_bias = 1.1;
 		float hddagi_occlusion_bias = 0.1;
+		float hddagi_diffuse_energy = 1.0;
+		float hddagi_specular_energy = 1.0;
+		float hddagi_sky_energy = 1.0;
+		float hddagi_saturation = 1.0;
+		float hddagi_bounce_saturation = 1.0;
+		float hddagi_normal_weight = 1.0;
+		float hddagi_last_cascade_fade = 0.25;
+		float hddagi_probe_filter_strength = 0.7;
+		float hddagi_reflection_roughness_threshold = 0.35;
+		float hddagi_reflection_filter_strength = 1.0;
+		int hddagi_frames_to_converge = -1; // -1 = use ProjectSettings
+		int hddagi_frames_to_update_light = -1; // -1 = use ProjectSettings
+		int hddagi_inactive_probe_frames = -1; // -1 = use ProjectSettings
 		RSE::EnvironmentHDDAGICascadeFormat hddagi_cascade_format = RSE::ENV_HDDAGI_CASCADE_FORMAT_16x8x16;
 		// What gathers the GI on screen from HDDAGI's cascades.
 		RSE::EnvironmentDynamicGIMode dynamic_gi_mode = RSE::ENV_DYNAMIC_GI_MODE_HDDAGI;
@@ -343,6 +356,21 @@ public:
 	RSE::EnvironmentHDDAGICascadeFormat environment_get_hddagi_cascade_format(RID p_env) const;
 	void environment_set_dynamic_gi_mode(RID p_env, RSE::EnvironmentDynamicGIMode p_mode);
 	RSE::EnvironmentDynamicGIMode environment_get_dynamic_gi_mode(RID p_env) const;
+	void environment_set_hddagi_lighting(RID p_env, float p_diffuse_energy, float p_specular_energy, float p_sky_energy, float p_saturation, float p_bounce_saturation, float p_normal_weight, float p_last_cascade_fade);
+	void environment_set_hddagi_filtering_and_quality(RID p_env, float p_probe_filter_strength, float p_reflection_roughness_threshold, float p_reflection_filter_strength, int p_frames_to_converge, int p_frames_to_update_light, int p_inactive_probe_frames);
+	float environment_get_hddagi_diffuse_energy(RID p_env) const;
+	float environment_get_hddagi_specular_energy(RID p_env) const;
+	float environment_get_hddagi_sky_energy(RID p_env) const;
+	float environment_get_hddagi_saturation(RID p_env) const;
+	float environment_get_hddagi_bounce_saturation(RID p_env) const;
+	float environment_get_hddagi_normal_weight(RID p_env) const;
+	float environment_get_hddagi_last_cascade_fade(RID p_env) const;
+	float environment_get_hddagi_probe_filter_strength(RID p_env) const;
+	float environment_get_hddagi_reflection_roughness_threshold(RID p_env) const;
+	float environment_get_hddagi_reflection_filter_strength(RID p_env) const;
+	int environment_get_hddagi_frames_to_converge_override(RID p_env) const;
+	int environment_get_hddagi_frames_to_update_light_override(RID p_env) const;
+	int environment_get_hddagi_inactive_probe_frames_override(RID p_env) const;
 
 	// Adjustment
 	void environment_set_adjustment(RID p_env, bool p_enable, float p_brightness, float p_contrast, float p_saturation, bool p_use_1d_color_correction, RID p_color_correction);

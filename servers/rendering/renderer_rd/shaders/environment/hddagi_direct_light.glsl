@@ -102,7 +102,7 @@ layout(push_constant, std430) uniform Params {
 
 	float bounce_feedback;
 	float y_mult;
-	bool use_occlusion;
+	float bounce_saturation;
 	int probe_cell_size;
 
 	ivec3 probe_axis_size;
@@ -340,7 +340,7 @@ uint rgbe_encode(vec3 rgb) {
 
 vec3 rgbe_decode(uint p_rgbe) {
 	vec4 rgbef = vec4((uvec4(p_rgbe) >> uvec4(0, 9, 18, 27)) & uvec4(0x1FF, 0x1FF, 0x1FF, 0x1F));
-	return rgbef.rgb * pow(2.0, rgbef.a - 15.0 - 9.0);
+	return rgbef.rgb * exp2(rgbef.a - 24.0);
 }
 
 ivec3 modi(ivec3 value, ivec3 p_y) {
@@ -355,7 +355,7 @@ ivec2 probe_to_tex(ivec3 local_probe) {
 	return cell.xy + ivec2(0, cell.z * int(params.probe_axis_size.y));
 }
 
-void compute_area_light(uint index, vec3 position, out float attenuation, out vec3 light_vec, out float light_distance, out vec3 texture_color) {
+void compute_area_light(uint index, vec3 world_pos, vec3 light_center, out float attenuation, out vec3 light_vec, out float light_distance, out vec3 texture_color) {
 	vec3 area_width = lights.data[index].area_width.xyz;
 	vec3 area_height = lights.data[index].area_height.xyz;
 	vec3 area_direction = lights.data[index].direction;
@@ -365,14 +365,13 @@ void compute_area_light(uint index, vec3 position, out float attenuation, out ve
 	vec3 area_height_norm = normalize(area_height);
 	float a_half_len = a_len / 2.0;
 	float b_half_len = b_len / 2.0;
-	vec3 light_center = lights.data[index].position;
-	vec3 light_to_vert = position - light_center;
+	vec3 light_to_vert = world_pos - light_center;
 	vec3 pos_local_to_light = vec3(dot(light_to_vert, area_width_norm), dot(light_to_vert, area_height_norm), dot(light_to_vert, -area_direction)); // position in LIGHT SPACE
 	bool ellipse = lights.data[index].area_width.w > 0.5; // The shape is in w.
 	vec3 closest_point_local_to_light = vec3(area_light_closest_point(pos_local_to_light.xy, vec2(a_half_len, b_half_len), ellipse), 0.0); // LIGHT SPACE
 	float inv_center_range = lights.data[index].inv_spot_attenuation;
 	vec3 closest_point_on_light = light_center + closest_point_local_to_light.x * area_width_norm + closest_point_local_to_light.y * area_height_norm; // VIEW SPACE
-	vec3 light_rel_vec = closest_point_on_light - position;
+	vec3 light_rel_vec = closest_point_on_light - world_pos;
 	light_distance = length(light_rel_vec);
 	light_vec = light_rel_vec / light_distance;
 	float EPSILON = 1e-4f;
@@ -389,10 +388,10 @@ void compute_area_light(uint index, vec3 position, out float attenuation, out ve
 	vec3 h_area_width = area_width / 2.0;
 	vec3 h_area_height = area_height / 2.0;
 	vec3 light_points[4];
-	light_points[0] = lights.data[index].position - h_area_width - h_area_height - position;
-	light_points[1] = lights.data[index].position + h_area_width - h_area_height - position;
-	light_points[2] = lights.data[index].position + h_area_width + h_area_height - position;
-	light_points[3] = lights.data[index].position - h_area_width + h_area_height - position;
+	light_points[0] = light_center - h_area_width - h_area_height - world_pos;
+	light_points[1] = light_center + h_area_width - h_area_height - world_pos;
+	light_points[2] = light_center + h_area_width + h_area_height - world_pos;
+	light_points[3] = light_center - h_area_width + h_area_height - world_pos;
 
 	attenuation = get_omni_attenuation(light_distance, 1.0 / lights.data[index].radius, lights.data[index].attenuation - 2.0);
 	float ltc_diffuse = 0.0;
@@ -431,21 +430,19 @@ void main() {
 	}
 #endif
 
-	// Decode ProcessVoxel
-
-	ivec3 positioni = ivec3((uvec3(process_voxels.data[voxel_index].position) >> uvec3(0, 7, 14)) & uvec3(0x7F));
+	// Decode ProcessVoxel (load once into registers instead of repeated SSBO reads).
+	ProcessVoxel pv = process_voxels.data[voxel_index];
+	ivec3 positioni = ivec3((uvec3(pv.position) >> uvec3(0, 7, 14)) & uvec3(0x7F));
 
 	vec3 position = vec3(positioni) + vec3(0.5);
 	position /= cascades.data[params.cascade].to_cell;
 	position += cascades.data[params.cascade].offset;
 
-	uint voxel_albedo = process_voxels.data[voxel_index].albedo_normal;
-
-	vec3 albedo = vec3((uvec3(process_voxels.data[voxel_index].albedo_normal) >> uvec3(0, 5, 11)) & uvec3(0x1F, 0x3F, 0x1F)) / vec3(0x1F, 0x3F, 0x1F);
-	vec2 normal_oct = vec2((uvec2(process_voxels.data[voxel_index].albedo_normal) >> uvec2(16, 24)) & uvec2(0xFF, 0xFF)) / vec2(0xFF, 0xFF);
+	vec3 albedo = vec3((uvec3(pv.albedo_normal) >> uvec3(0, 5, 11)) & uvec3(0x1F, 0x3F, 0x1F)) / vec3(0x1F, 0x3F, 0x1F);
+	vec2 normal_oct = vec2((uvec2(pv.albedo_normal) >> uvec2(16, 24)) & uvec2(0xFF, 0xFF)) / vec2(0xFF, 0xFF);
 	vec3 normal = octahedron_decode(normal_oct);
-	vec3 emission = rgbe_decode(process_voxels.data[voxel_index].emission);
-	uint occlusionu = process_voxels.data[voxel_index].occlusion;
+	vec3 emission = rgbe_decode(pv.emission);
+	uint occlusionu = pv.occlusion;
 
 	vec3 light_accum = vec3(0.0);
 
@@ -471,11 +468,18 @@ void main() {
 			light_accum += light * weight;
 		}
 
+		if (abs(params.bounce_saturation - 1.0) > 0.001) {
+			float bounce_luma = dot(light_accum, vec3(0.2126, 0.7152, 0.0722));
+			light_accum = max(vec3(0.0), mix(vec3(bounce_luma), light_accum, params.bounce_saturation));
+		}
 		light_accum *= feedback;
 	}
 #endif
 
 	// Raytrace light
+
+	float inv_y_mult = 1.0 / params.y_mult;
+	vec3 world_pos = vec3(position.x, position.y * inv_y_mult, position.z);
 
 	for (uint i = 0; i < params.light_count; i++) {
 		float attenuation = 1.0;
@@ -486,36 +490,63 @@ void main() {
 		switch (lights.data[i].type) {
 			case LIGHT_TYPE_DIRECTIONAL: {
 				direction = -lights.data[i].direction;
-				attenuation *= max(0.0, dot(normal, direction));
+				float ndotl = dot(normal, direction);
+				if (ndotl <= 0.001) {
+					continue;
+				}
+				attenuation = ndotl;
 			} break;
 			case LIGHT_TYPE_OMNI: {
-				vec3 rel_vec = lights.data[i].position - position;
-				direction = normalize(rel_vec);
-				light_distance = length(rel_vec);
-				rel_vec.y /= params.y_mult;
-				attenuation = get_omni_attenuation(light_distance, 1.0 / lights.data[i].radius, lights.data[i].attenuation);
-				attenuation *= max(0.0, dot(normal, direction));
-
+				vec3 hdda_rel = lights.data[i].position - position;
+				vec3 world_rel = vec3(hdda_rel.x, hdda_rel.y * inv_y_mult, hdda_rel.z);
+				float ndotl_unnorm = dot(normal, world_rel);
+				float radius = lights.data[i].radius;
+				float world_dist_sq = dot(world_rel, world_rel);
+				if (ndotl_unnorm <= 0.0 || world_dist_sq >= radius * radius || world_dist_sq < 1e-10) {
+					continue;
+				}
+				float inv_world_dist = inversesqrt(world_dist_sq);
+				float world_dist = world_dist_sq * inv_world_dist;
+				attenuation = get_omni_attenuation(world_dist, 1.0 / radius, lights.data[i].attenuation) * (ndotl_unnorm * inv_world_dist);
+				if (attenuation < 0.001) {
+					continue;
+				}
+				float hdda_dist_sq = dot(hdda_rel, hdda_rel);
+				float inv_hdda_dist = inversesqrt(max(hdda_dist_sq, 1e-10));
+				light_distance = hdda_dist_sq * inv_hdda_dist;
+				direction = hdda_rel * inv_hdda_dist;
 			} break;
 			case LIGHT_TYPE_SPOT: {
-				vec3 rel_vec = lights.data[i].position - position;
-				direction = normalize(rel_vec);
-
-				light_distance = length(rel_vec);
-				rel_vec.y /= params.y_mult;
-				attenuation = get_omni_attenuation(light_distance, 1.0 / lights.data[i].radius, lights.data[i].attenuation);
-				attenuation *= max(0.0, dot(normal, direction));
+				vec3 hdda_rel = lights.data[i].position - position;
+				vec3 world_rel = vec3(hdda_rel.x, hdda_rel.y * inv_y_mult, hdda_rel.z);
+				float ndotl_unnorm = dot(normal, world_rel);
+				float radius = lights.data[i].radius;
+				float world_dist_sq = dot(world_rel, world_rel);
+				if (ndotl_unnorm <= 0.0 || world_dist_sq >= radius * radius || world_dist_sq < 1e-10) {
+					continue;
+				}
+				float inv_world_dist = inversesqrt(world_dist_sq);
+				vec3 world_dir = world_rel * inv_world_dist;
 
 				float cos_spot_angle = lights.data[i].cos_spot_angle;
-				float cos_angle = dot(-direction, lights.data[i].direction);
-
+				float cos_angle = dot(-world_dir, lights.data[i].direction);
 				if (cos_angle < cos_spot_angle) {
 					continue;
 				}
 
+				float world_dist = world_dist_sq * inv_world_dist;
+				attenuation = get_omni_attenuation(world_dist, 1.0 / radius, lights.data[i].attenuation) * (ndotl_unnorm * inv_world_dist);
+
 				float scos = max(cos_angle, cos_spot_angle);
 				float spot_rim = max(0.0001, (1.0 - scos) / (1.0 - cos_spot_angle));
 				attenuation *= 1.0 - pow(spot_rim, lights.data[i].inv_spot_attenuation);
+				if (attenuation < 0.001) {
+					continue;
+				}
+				float hdda_dist_sq = dot(hdda_rel, hdda_rel);
+				float inv_hdda_dist = inversesqrt(max(hdda_dist_sq, 1e-10));
+				light_distance = hdda_dist_sq * inv_hdda_dist;
+				direction = hdda_rel * inv_hdda_dist;
 			} break;
 			case LIGHT_TYPE_AREA: {
 				float EPSILON = 1e-7f;
@@ -524,10 +555,19 @@ void main() {
 				if (dot(area_width, area_width) < EPSILON || dot(area_height, area_height) < EPSILON) {
 					continue; // area is 0
 				}
-				if (dot(lights.data[i].direction, position - lights.data[i].position) <= 0) {
+				vec3 world_light_pos = vec3(lights.data[i].position.x, lights.data[i].position.y * inv_y_mult, lights.data[i].position.z);
+				if (dot(lights.data[i].direction, world_pos - world_light_pos) <= 0.0) {
 					continue; // position is behind light
 				}
-				compute_area_light(i, position, attenuation, direction, light_distance, texture_color);
+				compute_area_light(i, world_pos, world_light_pos, attenuation, direction, light_distance, texture_color);
+				if (attenuation < 0.001) {
+					continue;
+				}
+				vec3 hdda_vec = vec3(direction.x, direction.y * params.y_mult, direction.z) * light_distance;
+				float hdda_dist_sq = dot(hdda_vec, hdda_vec);
+				float inv_hdda_dist = inversesqrt(max(hdda_dist_sq, 1e-10));
+				light_distance = hdda_dist_sq * inv_hdda_dist;
+				direction = hdda_vec * inv_hdda_dist;
 			} break;
 		}
 
@@ -537,18 +577,8 @@ void main() {
 
 		bool hit = false;
 
-		vec3 ray_pos = position;
-		vec3 ray_dir = direction;
-		vec3 inv_dir = 1.0 / ray_dir;
-
-		/* No bias needed for voxels
-		float cell_size = 1.0 / cascades.data[params.cascade].to_cell;
-		ray_pos += sign(direction) * cell_size * 0.48; // go almost to the box edge but remain inside
-		ray_pos += ray_dir * 0.4 * cell_size; //apply a small bias from there
-		*/
-
 		if (lights.data[i].has_shadow) {
-			hit = trace_ray_hdda(ray_pos, ray_dir, light_distance, params.cascade);
+			hit = trace_ray_hdda(position, direction, light_distance, params.cascade);
 		}
 
 		if (!hit) {

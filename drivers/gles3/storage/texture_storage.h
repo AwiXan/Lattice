@@ -406,6 +406,11 @@ struct RenderTarget {
 	GLuint backbuffer_fbo = 0;
 	GLuint backbuffer = 0;
 	GLuint backbuffer_depth = 0;
+	struct ClipBuffer {
+		GLuint fbo = 0;
+		GLuint color = 0;
+	};
+	Vector<ClipBuffer> clip_buffers; // Depth >= 2 offscreen targets (index = depth - 2), allocated on demand.
 	bool depth_has_stencil = true;
 
 	Size2i velocity_target_size;
@@ -590,7 +595,12 @@ private:
 	void _clear_render_target(RenderTarget *rt);
 	void _update_render_target_color(RenderTarget *rt);
 	void _update_render_target_velocity(RenderTarget *rt);
+	void _create_backbuffer_target(RenderTarget *rt, GLuint &r_color, GLuint &r_fbo);
 	void _create_render_target_backbuffer(RenderTarget *rt);
+	bool _get_clip_buffer_target(RenderTarget *rt, uint32_t p_depth, GLuint &r_color, GLuint &r_fbo, bool p_create);
+	void _copy_buffer_rect(RenderTarget *rt, GLuint p_src_color, GLuint p_dst_color, GLuint p_dst_fbo, const Rect2i &p_region, bool p_gen_mipmaps);
+	void _clear_buffer_rect(RenderTarget *rt, GLuint p_dst_fbo, const Rect2i &p_region, const Color &p_color);
+	void _gen_buffer_mipmaps(RenderTarget *rt, GLuint p_dst_color, GLuint p_dst_fbo, const Rect2i &p_region);
 	void _render_target_allocate_sdf(RenderTarget *rt);
 	void _render_target_clear_sdf(RenderTarget *rt);
 	Rect2i _render_target_get_sdf_rect(const RenderTarget *rt) const;
@@ -907,6 +917,12 @@ public:
 	void render_target_copy_to_back_buffer(RID p_render_target, const Rect2i &p_region, bool p_gen_mipmaps);
 	void render_target_clear_back_buffer(RID p_render_target, const Rect2i &p_region, const Color &p_color);
 	void render_target_gen_back_buffer_mipmaps(RID p_render_target, const Rect2i &p_region);
+
+	void render_target_copy_to_clip_buffer(RID p_render_target, uint32_t p_src_depth, uint32_t p_dst_depth, const Rect2i &p_region, bool p_gen_mipmaps);
+	void render_target_clear_clip_buffer(RID p_render_target, uint32_t p_depth, const Rect2i &p_region, const Color &p_color);
+	void render_target_gen_clip_buffer_mipmaps(RID p_render_target, uint32_t p_depth, const Rect2i &p_region);
+	GLuint render_target_get_clip_texture(RID p_render_target, uint32_t p_depth);
+	GLuint render_target_get_clip_framebuffer(RID p_render_target, uint32_t p_depth);
 
 	virtual void render_target_set_vrs_mode(RID p_render_target, RSE::ViewportVRSMode p_mode) override {}
 	virtual RSE::ViewportVRSMode render_target_get_vrs_mode(RID p_render_target) const override { return RSE::VIEWPORT_VRS_DISABLED; }

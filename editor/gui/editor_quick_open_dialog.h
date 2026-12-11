@@ -283,6 +283,7 @@ private:
 	Object *property_object = nullptr;
 	StringName property_path;
 	Variant initial_property_value;
+	Vector<Variant> initial_multi_values;
 	bool initial_selection_performed = false;
 	bool allow_type_switching = false;
 	bool is_cycling_items = false;

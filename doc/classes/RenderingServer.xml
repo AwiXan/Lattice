@@ -1464,6 +1464,33 @@
 				Configure DynamicGI (HDDAGI). See the [Environment] class for more detail on what each argument is.
 			</description>
 		</method>
+		<method name="environment_set_hddagi_filtering_and_quality">
+			<return type="void" />
+			<param index="0" name="env" type="RID" />
+			<param index="1" name="probe_filter_strength" type="float" />
+			<param index="2" name="reflection_roughness_threshold" type="float" />
+			<param index="3" name="reflection_filter_strength" type="float" />
+			<param index="4" name="frames_to_converge" type="int" />
+			<param index="5" name="frames_to_update_light" type="int" />
+			<param index="6" name="inactive_probe_frames" type="int" />
+			<description>
+				Configures additional HDDAGI filtering and per-environment quality overrides. See the [Environment] class for more detail on what each argument is.
+			</description>
+		</method>
+		<method name="environment_set_hddagi_lighting">
+			<return type="void" />
+			<param index="0" name="env" type="RID" />
+			<param index="1" name="diffuse_energy" type="float" />
+			<param index="2" name="specular_energy" type="float" />
+			<param index="3" name="sky_energy" type="float" />
+			<param index="4" name="saturation" type="float" />
+			<param index="5" name="bounce_saturation" type="float" />
+			<param index="6" name="normal_weight" type="float" />
+			<param index="7" name="last_cascade_fade" type="float" />
+			<description>
+				Configures additional HDDAGI lighting, saturation, and cascade fade parameters. See the [Environment] class for more detail on what each argument is.
+			</description>
+		</method>
 		<method name="environment_set_hddagi_frames_to_converge">
 			<return type="void" />
 			<param index="0" name="frames" type="int" enum="RenderingServer.EnvironmentHDDAGIFramesToConverge" />

@@ -223,8 +223,13 @@ void EditorResourcePreview::_generate_preview(Ref<ImageTexture> &r_texture, Ref<
 			r_small_texture = generated_small;
 		}
 
-		if (r_small_texture.is_null() && r_texture.is_valid() && preview_generators[i]->generate_small_preview_automatically()) {
-			Ref<Image> small_image = r_texture->get_image()->duplicate();
+		Ref<Image> tex_image = r_texture.is_valid() ? r_texture->get_image() : Ref<Image>();
+		if (r_texture.is_valid() && tex_image.is_null()) {
+			r_texture.unref();
+		}
+
+		if (r_small_texture.is_null() && tex_image.is_valid() && !tex_image->is_empty() && preview_generators[i]->generate_small_preview_automatically()) {
+			Ref<Image> small_image = tex_image->duplicate();
 			Vector2i new_size = Vector2i(1, 1) * small_thumbnail_size;
 			const real_t aspect = small_image->get_size().aspect();
 			if (aspect > 1.0) {

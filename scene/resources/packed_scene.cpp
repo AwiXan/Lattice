@@ -105,14 +105,7 @@ Variant SceneState::_duplicate_recursive(const Variant &p_variant, HashMap<Node 
 			if (src.is_typed()) {
 				const ContainerType &scr_type = src.get_element_type();
 				dst.set_typed(scr_type);
-				has_fallback = false;
-				if (fallback.is_typed()) {
-					const ContainerType &fallback_type = fallback.get_element_type();
-					has_fallback =
-							scr_type.builtin_type == fallback_type.builtin_type &&
-							scr_type.class_name == fallback_type.class_name &&
-							scr_type.script == fallback_type.script;
-				}
+				has_fallback = fallback.is_typed() && src.is_same_typed(fallback);
 			}
 			dst.resize(src.size());
 			for (int i = 0; i < src.size(); i++) {
@@ -131,17 +124,8 @@ Variant SceneState::_duplicate_recursive(const Variant &p_variant, HashMap<Node 
 			bool has_fallback = true;
 			Dictionary dst;
 			if (src.is_typed()) {
-				dst.set_typed(src.get_typed_key_builtin(), src.get_typed_key_class_name(), src.get_typed_key_script(), src.get_typed_value_builtin(), src.get_typed_value_class_name(), src.get_typed_value_script());
-				has_fallback = false;
-				if (fallback.is_typed()) {
-					has_fallback =
-							src.get_typed_key_builtin() == fallback.get_typed_key_builtin() &&
-							src.get_typed_key_class_name() == fallback.get_typed_key_class_name() &&
-							src.get_typed_key_script() == fallback.get_typed_key_script() &&
-							src.get_typed_value_builtin() == fallback.get_typed_value_builtin() &&
-							src.get_typed_value_class_name() == fallback.get_typed_value_class_name() &&
-							src.get_typed_value_script() == fallback.get_typed_value_script();
-				}
+				dst.set_typed(src.get_key_type(), src.get_value_type());
+				has_fallback = fallback.is_typed() && src.is_same_typed(fallback);
 			}
 
 			for (const KeyValue<Variant, Variant> &KV : src) {
@@ -535,7 +519,7 @@ Node *SceneState::instantiate(GenEditState p_edit_state) const {
 								if (set_array.is_same_typed(get_array)) {
 									set_array = set_array.duplicate();
 								} else {
-									set_array = Array(set_array, get_array.get_typed_builtin(), get_array.get_typed_class_name(), get_array.get_typed_script());
+									set_array = Array(set_array, get_array.get_element_type());
 								}
 							}
 
@@ -552,7 +536,7 @@ Node *SceneState::instantiate(GenEditState p_edit_state) const {
 								if (set_dict.is_same_typed(get_dict)) {
 									set_dict = set_dict.duplicate();
 								} else {
-									set_dict = Dictionary(set_dict, get_dict.get_typed_key_builtin(), get_dict.get_typed_key_class_name(), get_dict.get_typed_key_script(), get_dict.get_typed_value_builtin(), get_dict.get_typed_value_class_name(), get_dict.get_typed_value_script());
+									set_dict = Dictionary(set_dict, get_dict.get_key_type(), get_dict.get_value_type());
 								}
 							}
 
@@ -865,6 +849,18 @@ Array SceneState::setup_resources_in_array(Array &p_array_to_scan, const SceneSt
 	for (int i = 0; i < p_array_to_scan.size(); i++) {
 		if (p_array_to_scan[i].get_type() == Variant::OBJECT) {
 			p_array_to_scan[i] = make_local_resource(p_array_to_scan[i], p_n, p_resources_local_to_scenes, p_node, p_sname, p_i, p_ret_nodes, p_edit_state);
+		} else if (p_array_to_scan[i].get_type() == Variant::ARRAY) {
+			Array sub_array = p_array_to_scan[i];
+			if (has_local_resource(sub_array)) {
+				sub_array = sub_array.duplicate();
+				p_array_to_scan[i] = setup_resources_in_array(sub_array, p_n, p_resources_local_to_scenes, p_node, p_sname, p_i, p_ret_nodes, p_edit_state);
+			}
+		} else if (p_array_to_scan[i].get_type() == Variant::DICTIONARY) {
+			Dictionary sub_dict = p_array_to_scan[i];
+			if (has_local_resource(sub_dict.values()) || has_local_resource(sub_dict.keys())) {
+				sub_dict = sub_dict.duplicate();
+				p_array_to_scan[i] = setup_resources_in_dictionary(sub_dict, p_n, p_resources_local_to_scenes, p_node, p_sname, p_i, p_ret_nodes, p_edit_state);
+			}
 		}
 	}
 	return p_array_to_scan;
@@ -892,9 +888,21 @@ Dictionary SceneState::setup_resources_in_dictionary(Dictionary &p_dictionary_to
 
 bool SceneState::has_local_resource(const Array &p_array) const {
 	for (int i = 0; i < p_array.size(); i++) {
-		Ref<Resource> res = p_array[i];
-		if (res.is_valid() && res->is_local_to_scene()) {
-			return true;
+		const Variant &elem = p_array[i];
+		if (elem.get_type() == Variant::OBJECT) {
+			Ref<Resource> res = elem;
+			if (res.is_valid() && res->is_local_to_scene()) {
+				return true;
+			}
+		} else if (elem.get_type() == Variant::ARRAY) {
+			if (has_local_resource(elem)) {
+				return true;
+			}
+		} else if (elem.get_type() == Variant::DICTIONARY) {
+			Dictionary d = elem;
+			if (has_local_resource(d.values()) || has_local_resource(d.keys())) {
+				return true;
+			}
 		}
 	}
 	return false;

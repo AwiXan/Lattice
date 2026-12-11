@@ -332,6 +332,10 @@ public:
 			float fit_margin;
 			bool blur_mipmaps;
 			float clear_margin;
+			// Chained outer-to-inner when nested groups start on the same drawn item.
+			Item *next_start_owner = nullptr;
+			// True when closing onto an ancestor CanvasGroup's transparent offscreen buffer.
+			bool transparent_composite = false;
 		};
 
 		CanvasGroup *canvas_group = nullptr;

@@ -58,7 +58,7 @@ vec3 reconstruct_position(ivec2 screen_pos) {
 	if (sc_use_full_projection_matrix) {
 		vec4 pos;
 		pos.xy = (2.0 * vec2(screen_pos) / vec2(scene_data.screen_size)) - 1.0;
-		pos.z = texelFetch(sampler2D(depth_buffer, linear_sampler), screen_pos, 0).r * 2.0 - 1.0;
+		pos.z = texelFetch(sampler2D(depth_buffer, linear_sampler), screen_pos, 0).r;
 		pos.w = 1.0;
 
 		pos = scene_data.inv_projection[params.view_index] * pos;
@@ -70,9 +70,9 @@ vec3 reconstruct_position(ivec2 screen_pos) {
 
 		pos.z = pos.z * 2.0 - 1.0;
 		if (params.orthogonal) {
-			pos.z = ((pos.z + (params.z_far + params.z_near) / (params.z_far - params.z_near)) * (params.z_far - params.z_near)) / 2.0;
+			pos.z = -(pos.z * (params.z_far - params.z_near) - (params.z_far + params.z_near)) / 2.0;
 		} else {
-			pos.z = 2.0 * params.z_near * params.z_far / (params.z_far + params.z_near - pos.z * (params.z_far - params.z_near));
+			pos.z = 2.0 * params.z_near * params.z_far / (params.z_far + params.z_near + pos.z * (params.z_far - params.z_near));
 		}
 		pos.z = -pos.z;
 
@@ -80,6 +80,8 @@ vec3 reconstruct_position(ivec2 screen_pos) {
 		if (!params.orthogonal) {
 			pos.xy *= pos.z;
 		}
+
+		pos.y = -pos.y;
 
 		return pos;
 	}
@@ -174,6 +176,9 @@ void main() {
 		}
 
 		weight *= (offset.x == 1 ? f.x : 1.0 - f.x) * (offset.y == 1 ? f.y : 1.0 - f.y);
+		if (weight <= 0.0) {
+			continue;
+		}
 		// Reflections also change with roughness.
 		float src_reflection_weight = weight * max(0.0, 1.0 - abs(src_normal_roughness.a - roughness) * 2.0);
 
@@ -181,9 +186,11 @@ void main() {
 		ambient += texelFetch(sampler2D(ambient_buffer, linear_sampler), src, 0).rgb * blend.r * weight;
 		ambient_alpha += blend.r * weight;
 		ambient_weight += weight;
-		reflection += texelFetch(sampler2D(reflection_buffer, linear_sampler), src, 0).rgb * blend.g * src_reflection_weight;
-		reflection_alpha += blend.g * src_reflection_weight;
-		reflection_weight += src_reflection_weight;
+		if (src_reflection_weight > 0.0) {
+			reflection += texelFetch(sampler2D(reflection_buffer, linear_sampler), src, 0).rgb * blend.g * src_reflection_weight;
+			reflection_alpha += blend.g * src_reflection_weight;
+			reflection_weight += src_reflection_weight;
+		}
 	}
 
 	if (best_weight < 0.0) {

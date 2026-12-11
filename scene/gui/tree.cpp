@@ -5429,6 +5429,18 @@ void Tree::_notification(int p_what) {
 
 						if (drop_mode_section == 0 || drop_mode_section == 2) {
 							// Drop on item as last child (section 0) or as first child (section 2).
+							if (drop_mode_section == 0) {
+								// Clearly distinguish "reparent into item" from sibling inbetween lines.
+								Color fill_color = theme_cache.drop_on_item_color;
+								fill_color.a *= 0.12f;
+								RenderingServer::get_singleton()->canvas_item_add_rect(drop_indicator_ci, r, fill_color);
+								float rect_line_width = theme_cache.children_hl_line_width * Math::round(theme_cache.base_scale);
+								RenderingServer::get_singleton()->canvas_item_add_line(drop_indicator_ci, r.position, Point2(r.position.x + r.size.x, r.position.y), theme_cache.drop_on_item_color, rect_line_width);
+								RenderingServer::get_singleton()->canvas_item_add_line(drop_indicator_ci, Point2(r.position.x + r.size.x, r.position.y), r.position + r.size, theme_cache.drop_on_item_color, rect_line_width);
+								RenderingServer::get_singleton()->canvas_item_add_line(drop_indicator_ci, r.position + r.size, Point2(r.position.x, r.position.y + r.size.y), theme_cache.drop_on_item_color, rect_line_width);
+								RenderingServer::get_singleton()->canvas_item_add_line(drop_indicator_ci, Point2(r.position.x, r.position.y + r.size.y), r.position, theme_cache.drop_on_item_color, rect_line_width);
+							}
+
 							Ref<Texture2D> arrow = theme_cache.arrow;
 							Size2 arrow_full_size = arrow->get_size();
 
@@ -6621,8 +6633,7 @@ TreeItem *Tree::_find_item_at_pos(TreeItem *p_item, const Point2 &p_pos, int &r_
 	Point2 pos = p_pos;
 
 	// Calculate target parent based on horizontal mouse position.
-	int indent_width = theme_cache.item_margin;
-	int target_depth = MAX(0, (p_pos.x / indent_width) + 1); // +1 to overlap with relationship lines.
+	int indent_width = MAX(1, theme_cache.item_margin);
 	int current_item_depth = 0;
 	for (TreeItem *depth_parent = p_item->get_parent(); depth_parent; depth_parent = depth_parent->get_parent()) {
 		if (depth_parent == root && hide_root) {
@@ -6631,12 +6642,11 @@ TreeItem *Tree::_find_item_at_pos(TreeItem *p_item, const Point2 &p_pos, int &r_
 		current_item_depth++;
 	}
 
+	int min_drop_depth = hide_root ? 0 : 1;
+	int target_depth = current_item_depth;
 	if (drop_mode_flags && drop_mode_flags != DROP_MODE_ON_ITEM) {
-		// Clamp maximum depth to current item's depth.
-		target_depth = MIN(target_depth, current_item_depth);
-	} else if (drop_mode_flags == DROP_MODE_ON_ITEM) {
-		// Ignore indent space and always target items directly.
-		target_depth = current_item_depth;
+		int computed_depth = MAX(min_drop_depth, int(p_pos.x / indent_width));
+		target_depth = MIN(computed_depth, current_item_depth);
 	}
 
 	bool is_at_target_depth = (drop_mode_flags && current_item_depth == target_depth);
@@ -6647,21 +6657,31 @@ TreeItem *Tree::_find_item_at_pos(TreeItem *p_item, const Point2 &p_pos, int &r_
 		bool within_vertical_bounds = (pos.y < r_height);
 
 		if (within_vertical_bounds) {
-			bool skip_item = false;
+			bool has_next_visible_sibling = false;
 			if (drop_mode_flags && current_item_depth != target_depth) {
-				// Skip items not at target depth.
+				TreeItem *sib = p_item->get_next();
+				while (sib) {
+					if (sib->is_visible_in_tree()) {
+						has_next_visible_sibling = true;
+						break;
+					}
+					sib = sib->get_next();
+				}
+			}
+
+			bool skip_item = false;
+			if (drop_mode_flags && current_item_depth != target_depth && !has_next_visible_sibling && pos.y >= r_height / 2) {
+				// Only un-nest to an ancestor level when cursor is pulled left on the last visible sibling's bottom half.
 				skip_item = true;
 			}
 
 			if (!skip_item) {
-				int item_content_start_x = current_item_depth * theme_cache.item_margin;
-				if (!p_item->first_child) {
-					item_content_start_x += ((p_item->disable_folding || hide_folding) ? theme_cache.h_separation : theme_cache.item_margin);
-				}
+				int item_content_start_x = current_item_depth * theme_cache.item_margin + ((p_item->disable_folding || hide_folding) ? theme_cache.h_separation : theme_cache.item_margin);
 				bool over_content_area = (p_pos.x >= item_content_start_x);
 
 				bool item_allows_drop = p_item->is_accepting_children();
 				bool parent_allows_drop = p_item->get_parent() && p_item->get_parent()->is_accepting_children();
+				bool item_can_have_siblings = (p_item != root) && (current_item_depth > 0 || hide_root); // Disqualify root.
 
 				if (drop_mode_flags == DROP_MODE_ON_ITEM) {
 					// When only on item drops are allowed.
@@ -6674,34 +6694,40 @@ TreeItem *Tree::_find_item_at_pos(TreeItem *p_item, const Point2 &p_pos, int &r_
 						r_section = COLUMN_NOT_FOUND;
 					}
 				} else if (drop_mode_flags) {
-					// When either are allowed, section is determined by cursor position.
+					// When either are allowed, prioritize clean sibling ordering at top/bottom (~33% each) and left indent column.
+					const int edge_zone = MAX(4, (r_height + 1) / 3);
 					if (!over_content_area) {
-						// In indent space.
-						if (pos.y < r_height / 2 && current_item_depth > 0) {
+						// In indent / fold-arrow space: prefer sibling ordering without accidental reparenting.
+						if (!item_can_have_siblings) {
+							r_section = item_allows_drop ? 0 : COLUMN_NOT_FOUND;
+						} else if (pos.y < r_height / 2) {
 							r_section = parent_allows_drop ? -1 : COLUMN_NOT_FOUND; // Sibling above.
+						} else if (p_item->first_child && !p_item->is_collapsed() && item_allows_drop) {
+							r_section = 2; // Expanded parent: bottom area drops as first child.
 						} else {
 							r_section = parent_allows_drop ? 1 : COLUMN_NOT_FOUND; // Sibling below.
 						}
-					} else if (pos.y < r_height / 4) {
-						// Near top edge.
-						bool item_can_have_siblings = (p_item != root) && (current_item_depth > 0 || hide_root); // Disqualify root.
+					} else if (pos.y < edge_zone) {
+						// Near top edge (~33%).
 						if (item_can_have_siblings) {
 							r_section = parent_allows_drop ? -1 : COLUMN_NOT_FOUND; // Sibling above.
 						} else {
 							r_section = item_allows_drop ? 0 : COLUMN_NOT_FOUND; // On root, or as last child of root.
 						}
-					} else if (pos.y >= r_height * 3 / 4) {
-						// Near bottom edge.
-						if (p_item->first_child && item_allows_drop) {
-							r_section = 2; // As first child.
-						} else {
+					} else if (pos.y >= r_height - edge_zone) {
+						// Near bottom edge (~33%).
+						if (p_item->first_child && !p_item->is_collapsed() && item_allows_drop) {
+							r_section = 2; // As first child (only when expanded).
+						} else if (item_can_have_siblings) {
 							r_section = parent_allows_drop ? 1 : COLUMN_NOT_FOUND; // Sibling below.
+						} else {
+							r_section = item_allows_drop ? 0 : COLUMN_NOT_FOUND;
 						}
 					} else {
-						// Middle zone.
+						// Middle zone (~34%): reparent on item.
 						if (item_allows_drop) {
 							r_section = 0; // On item, or as last child.
-						} else if (parent_allows_drop) {
+						} else if (parent_allows_drop && item_can_have_siblings) {
 							r_section = pos.y < r_height / 2 ? -1 : 1; // Above or below as sibling.
 						} else {
 							r_section = COLUMN_NOT_FOUND;

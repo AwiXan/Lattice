@@ -85,6 +85,9 @@
 		<member name="dynamic_gi_bounce_feedback" type="float" setter="set_dynamic_gi_bounce_feedback" getter="get_dynamic_gi_bounce_feedback" default="1.0">
 			How much light bounces back to the probes. This increases the amount of indirect light received on surfaces.
 		</member>
+		<member name="dynamic_gi_bounce_saturation" type="float" setter="set_dynamic_gi_bounce_saturation" getter="get_dynamic_gi_bounce_saturation" default="1.0">
+			Scales the color saturation of multi-bounce indirect light fed back into voxel cells. Lowering this below [code]1.0[/code] prevents unnatural oversaturated color bleed at high [member dynamic_gi_bounce_feedback].
+		</member>
 		<member name="dynamic_gi_cascade0_distance" type="float" setter="set_dynamic_gi_cascade0_distance" getter="get_dynamic_gi_cascade0_distance" default="12.8">
 			Maximum distance for the first cascade. Use mostly as reference, as changing this also changes cell size.
 		</member>
@@ -93,6 +96,9 @@
 		</member>
 		<member name="dynamic_gi_cascades" type="int" setter="set_dynamic_gi_cascades" getter="get_dynamic_gi_cascades" default="4">
 			The amount of cascades used for global illumination. More cascades allows the global illumination to reach further away, but at the same time it costs more memory and GPU performance. Adjust this value to what you find necessary in your game.
+		</member>
+		<member name="dynamic_gi_diffuse_energy" type="float" setter="set_dynamic_gi_diffuse_energy" getter="get_dynamic_gi_diffuse_energy" default="1.0">
+			Multiplier applied specifically to diffuse Dynamic GI (multiplied with [member dynamic_gi_energy]).
 		</member>
 		<member name="dynamic_gi_enabled" type="bool" setter="set_dynamic_gi_enabled" getter="is_dynamic_gi_enabled" default="false">
 			Turns on Dynamic GI. This provides global illumination (indirect light and reflections) for the whole scene. Only static objects contribute to GI while dynamic objects can also receive it (check whether your object is static, dynamic or disabled with [member GeometryInstance3D.gi_mode].
@@ -109,6 +115,18 @@
 		<member name="dynamic_gi_filter_reflection" type="bool" setter="set_dynamic_gi_filter_reflections" getter="is_dynamic_gi_filtering_reflections" default="true">
 			Applies a gaussian filter to reflections. If you find that the voxelish look of the reflections is not to your taste, this filter will smooth it out.
 		</member>
+		<member name="dynamic_gi_frames_to_converge" type="int" setter="set_dynamic_gi_frames_to_converge" getter="get_dynamic_gi_frames_to_converge" enum="Environment.DynamicGIFramesToConverge" default="0">
+			Per-environment override for how many frames HDDAGI probes take to converge. When set to [constant DYNAMIC_GI_CONVERGE_PROJECT_DEFAULT], uses the project setting.
+		</member>
+		<member name="dynamic_gi_frames_to_update_light" type="int" setter="set_dynamic_gi_frames_to_update_light" getter="get_dynamic_gi_frames_to_update_light" enum="Environment.DynamicGIFramesToUpdateLight" default="0">
+			Per-environment override for how many frames dynamic direct lighting updates are spread across. When set to [constant DYNAMIC_GI_UPDATE_LIGHT_PROJECT_DEFAULT], uses the project setting.
+		</member>
+		<member name="dynamic_gi_inactive_probe_frames" type="int" setter="set_dynamic_gi_inactive_probe_frames" getter="get_dynamic_gi_inactive_probe_frames" enum="Environment.DynamicGIInactiveProbeFrames" default="0">
+			Per-environment override for update frequency of off-screen or inactive probes. When set to [constant DYNAMIC_GI_INACTIVE_PROBE_PROJECT_DEFAULT], uses the project setting.
+		</member>
+		<member name="dynamic_gi_last_cascade_fade" type="float" setter="set_dynamic_gi_last_cascade_fade" getter="get_dynamic_gi_last_cascade_fade" default="0.25">
+			Fraction of the outermost cascade half-extent over which Dynamic GI fades smoothly into the background/sky at the outer boundary.
+		</member>
 		<member name="dynamic_gi_max_distance" type="float" setter="set_dynamic_gi_max_distance" getter="get_dynamic_gi_max_distance" default="204.8">
 			Total maximum distance for Dynamic GI, considering cell size and cascades. Changing this value also changes [member dynamic_gi_cascade0_distance] and [member  dynamic_gi_min_cell_size].
 		</member>
@@ -122,17 +140,38 @@
 		<member name="dynamic_gi_normal_bias" type="float" setter="set_dynamic_gi_normal_bias" getter="get_dynamic_gi_normal_bias" default="1.1">
 			Used for unocclusion. If unsure, leave this value unmodified.
 		</member>
+		<member name="dynamic_gi_normal_weight" type="float" setter="set_dynamic_gi_normal_weight" getter="get_dynamic_gi_normal_weight" default="1.0">
+			Exponent applied to probe-to-surface normal facing weights when gathering irradiance. Higher values reduce light leaking across thin walls, while lower values smooth transitions across curved surfaces.
+		</member>
 		<member name="dynamic_gi_occlusion_bias" type="float" setter="set_dynamic_gi_occlusion_bias" getter="get_dynamic_gi_occlusion_bias" default="0.1">
 			This value can strengthen probe occlusion when closer to zero, but may also cause unwanted dark patterns. It loosens occlusion when closer to 1, but leaks light. Adjust depending on your needs, leave unmodified if unsure.
 		</member>
 		<member name="dynamic_gi_probe_bias" type="float" setter="set_dynamic_gi_probe_bias" getter="get_dynamic_gi_probe_bias" default="1.1">
 			Bias used for probe raytracing.
 		</member>
+		<member name="dynamic_gi_probe_filter_strength" type="float" setter="set_dynamic_gi_probe_filter_strength" getter="get_dynamic_gi_probe_filter_strength" default="0.7">
+			Strength of the visibility-aware spatial filter between neighboring probes when [member dynamic_gi_filter_probes] is enabled. Setting this to [code]0.0[/code] skips probe filtering cleanly.
+		</member>
 		<member name="dynamic_gi_read_sky_light" type="bool" setter="set_dynamic_gi_read_sky_light" getter="is_dynamic_gi_reading_sky_light" default="true">
 			If enabled, the probes will read from the sky light when rays hit nothing.
 		</member>
 		<member name="dynamic_gi_reflection_bias" type="float" setter="set_dynamic_gi_reflection_bias" getter="get_dynamic_gi_reflection_bias" default="2.0">
 			Bias used for reflections. The current value is safe to avoid occlusion with nearby voxels, but change if you find too much light is being leaked or reflections have too much offset.
+		</member>
+		<member name="dynamic_gi_reflection_filter_strength" type="float" setter="set_dynamic_gi_reflection_filter_strength" getter="get_dynamic_gi_reflection_filter_strength" default="1.0">
+			Scales the kernel radius of the screen-space bilateral reflection filter when [member dynamic_gi_filter_reflection] is enabled.
+		</member>
+		<member name="dynamic_gi_reflection_roughness_threshold" type="float" setter="set_dynamic_gi_reflection_roughness_threshold" getter="get_dynamic_gi_reflection_roughness_threshold" default="0.35">
+			Maximum surface roughness that traces per-pixel voxel reflection rays before blending smoothly into specular probe lighting.
+		</member>
+		<member name="dynamic_gi_saturation" type="float" setter="set_dynamic_gi_saturation" getter="get_dynamic_gi_saturation" default="1.0">
+			Scales color saturation of the final Dynamic GI diffuse and specular output.
+		</member>
+		<member name="dynamic_gi_sky_energy" type="float" setter="set_dynamic_gi_sky_energy" getter="get_dynamic_gi_sky_energy" default="1.0">
+			Multiplier applied to sky and background radiance sampled by Dynamic GI probes when [member dynamic_gi_read_sky_light] is enabled.
+		</member>
+		<member name="dynamic_gi_specular_energy" type="float" setter="set_dynamic_gi_specular_energy" getter="get_dynamic_gi_specular_energy" default="1.0">
+			Multiplier applied specifically to specular Dynamic GI reflections (multiplied with [member dynamic_gi_energy]).
 		</member>
 		<member name="fog_aerial_perspective" type="float" setter="set_fog_aerial_perspective" getter="get_fog_aerial_perspective" default="0.0">
 			If set above [code]0.0[/code] (exclusive), blends between the fog's color and the color of the background [Sky], as read from the radiance cubemap. This has a small performance cost when set above [code]0.0[/code]. Must have [member background_mode] set to [constant BG_SKY].
@@ -506,6 +545,46 @@
 			Reduce vertical cascade size to 50% of its original size. If your game isn't highly vertical, this may improve lighting quality and reduce light leaks.
 		</constant>
 		<constant name="DYNAMIC_GI_CASCADE_FORMAT_MAX" value="4" enum="DynamicGICascadeFormat">
+		</constant>
+		<constant name="DYNAMIC_GI_CONVERGE_PROJECT_DEFAULT" value="0" enum="DynamicGIFramesToConverge">
+		</constant>
+		<constant name="DYNAMIC_GI_CONVERGE_IN_6_FRAMES" value="1" enum="DynamicGIFramesToConverge">
+		</constant>
+		<constant name="DYNAMIC_GI_CONVERGE_IN_12_FRAMES" value="2" enum="DynamicGIFramesToConverge">
+		</constant>
+		<constant name="DYNAMIC_GI_CONVERGE_IN_18_FRAMES" value="3" enum="DynamicGIFramesToConverge">
+		</constant>
+		<constant name="DYNAMIC_GI_CONVERGE_IN_24_FRAMES" value="4" enum="DynamicGIFramesToConverge">
+		</constant>
+		<constant name="DYNAMIC_GI_CONVERGE_IN_32_FRAMES" value="5" enum="DynamicGIFramesToConverge">
+		</constant>
+		<constant name="DYNAMIC_GI_CONVERGE_MAX" value="6" enum="DynamicGIFramesToConverge">
+		</constant>
+		<constant name="DYNAMIC_GI_UPDATE_LIGHT_PROJECT_DEFAULT" value="0" enum="DynamicGIFramesToUpdateLight">
+		</constant>
+		<constant name="DYNAMIC_GI_UPDATE_LIGHT_IN_1_FRAME" value="1" enum="DynamicGIFramesToUpdateLight">
+		</constant>
+		<constant name="DYNAMIC_GI_UPDATE_LIGHT_IN_2_FRAMES" value="2" enum="DynamicGIFramesToUpdateLight">
+		</constant>
+		<constant name="DYNAMIC_GI_UPDATE_LIGHT_IN_4_FRAMES" value="3" enum="DynamicGIFramesToUpdateLight">
+		</constant>
+		<constant name="DYNAMIC_GI_UPDATE_LIGHT_IN_8_FRAMES" value="4" enum="DynamicGIFramesToUpdateLight">
+		</constant>
+		<constant name="DYNAMIC_GI_UPDATE_LIGHT_IN_16_FRAMES" value="5" enum="DynamicGIFramesToUpdateLight">
+		</constant>
+		<constant name="DYNAMIC_GI_UPDATE_LIGHT_MAX" value="6" enum="DynamicGIFramesToUpdateLight">
+		</constant>
+		<constant name="DYNAMIC_GI_INACTIVE_PROBE_PROJECT_DEFAULT" value="0" enum="DynamicGIInactiveProbeFrames">
+		</constant>
+		<constant name="DYNAMIC_GI_INACTIVE_PROBE_1_FRAME" value="1" enum="DynamicGIInactiveProbeFrames">
+		</constant>
+		<constant name="DYNAMIC_GI_INACTIVE_PROBE_2_FRAMES" value="2" enum="DynamicGIInactiveProbeFrames">
+		</constant>
+		<constant name="DYNAMIC_GI_INACTIVE_PROBE_4_FRAMES" value="3" enum="DynamicGIInactiveProbeFrames">
+		</constant>
+		<constant name="DYNAMIC_GI_INACTIVE_PROBE_8_FRAMES" value="4" enum="DynamicGIInactiveProbeFrames">
+		</constant>
+		<constant name="DYNAMIC_GI_INACTIVE_PROBE_MAX" value="5" enum="DynamicGIInactiveProbeFrames">
 		</constant>
 	</constants>
 </class>

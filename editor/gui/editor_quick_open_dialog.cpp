@@ -176,6 +176,11 @@ void EditorQuickOpenDialog::popup_dialog_for_property(const Vector<StringName> &
 	property_path = p_path;
 	item_selected_callback = p_item_selected_callback;
 	initial_property_value = property_object->get(property_path);
+	if (MultiNodeEdit *mne = Object::cast_to<MultiNodeEdit>(property_object)) {
+		initial_multi_values = mne->capture_property_values(property_path);
+	} else {
+		initial_multi_values.clear();
+	}
 	allow_type_switching = false;
 
 	// Reset this, so that the property isn't updated immediately upon opening
@@ -268,8 +273,12 @@ void EditorQuickOpenDialog::update_property() {
 	// Set the property back to the initial value first, so that the undo action
 	// has the correct object.
 	if (property_object) {
-		if (Object::cast_to<MultiNodeEdit>(property_object)) {
-			Object::cast_to<MultiNodeEdit>(property_object)->_set_impl(property_path, initial_property_value, "", false);
+		if (MultiNodeEdit *mne = Object::cast_to<MultiNodeEdit>(property_object)) {
+			if (!initial_multi_values.is_empty()) {
+				mne->restore_property_values(property_path, initial_multi_values);
+			} else {
+				mne->_set_impl(property_path, initial_property_value, "", false);
+			}
 		} else {
 			property_object->set(property_path, initial_property_value);
 		}
@@ -288,12 +297,17 @@ void EditorQuickOpenDialog::update_property() {
 
 void EditorQuickOpenDialog::cancel_pressed() {
 	if (property_object) {
-		if (Object::cast_to<MultiNodeEdit>(property_object)) {
-			Object::cast_to<MultiNodeEdit>(property_object)->_set_impl(property_path, initial_property_value, "", false);
+		if (MultiNodeEdit *mne = Object::cast_to<MultiNodeEdit>(property_object)) {
+			if (!initial_multi_values.is_empty()) {
+				mne->restore_property_values(property_path, initial_multi_values);
+			} else {
+				mne->_set_impl(property_path, initial_property_value, "", false);
+			}
 		} else {
 			property_object->set(property_path, initial_property_value);
 		}
 	}
+	initial_multi_values.clear();
 	container->cleanup();
 	search_box->clear();
 }

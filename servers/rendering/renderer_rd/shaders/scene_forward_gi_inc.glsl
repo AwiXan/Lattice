@@ -15,36 +15,64 @@ float voxel_gi_ray_exit(vec3 uvw_origin, vec3 uvw_dir) {
 	return min(t.x, min(t.y, t.z));
 }
 
-vec4 voxel_cone_trace(texture3D probe, vec3 uvw_origin, vec3 uvw_dir, float tan_half_angle, float p_bias) {
+vec4 voxel_cone_trace(texture3D probe, vec3 uvw_origin, vec3 uvw_dir, float tan_half_angle, float p_bias, float max_mip) {
 	float max_distance = voxel_gi_ray_exit(uvw_origin, uvw_dir);
 	float dist = p_bias;
 	vec4 color = vec4(0.0);
 	float two_tan = 2.0 * tan_half_angle;
+	float growth = 1.0 + tan_half_angle; // 1.0 + two_tan * 0.5
+	float mip_inc = log2(growth);
+	bool geom = false;
+	float mip = 0.0;
 
 	const int MAX_SPECULAR_STEPS = 24;
 	for (int step = 0; step < MAX_SPECULAR_STEPS && dist < max_distance && color.a < 0.90; step++) {
-		float diameter = max(1.0, two_tan * dist);
 		vec3 uvw_pos = uvw_origin + dist * uvw_dir;
-		vec4 scolor = textureLod(sampler3D(probe, SAMPLER_LINEAR_WITH_MIPMAPS_CLAMP), uvw_pos, log2(diameter));
-		color += (1.0 - color.a) * scolor;
-		dist += max(1.0, diameter * 0.5);
+		if (geom) {
+			vec4 scolor = textureLod(sampler3D(probe, SAMPLER_LINEAR_WITH_MIPMAPS_CLAMP), uvw_pos, min(mip, max_mip));
+			color += (1.0 - color.a) * scolor;
+			dist *= growth;
+			mip += mip_inc;
+		} else {
+			float raw_diam = two_tan * dist;
+			float diameter = max(1.0, raw_diam);
+			float cur_mip = raw_diam > 1.0 ? log2(raw_diam) : 0.0;
+			vec4 scolor = textureLod(sampler3D(probe, SAMPLER_LINEAR_WITH_MIPMAPS_CLAMP), uvw_pos, min(cur_mip, max_mip));
+			color += (1.0 - color.a) * scolor;
+			float step_sz = diameter * 0.5;
+			if (raw_diam >= 1.0 && step_sz >= 1.0) {
+				mip = cur_mip + mip_inc;
+				dist *= growth;
+				geom = true;
+			} else {
+				dist += max(1.0, step_sz);
+			}
+		}
 	}
 
 	return color;
 }
 
-vec4 voxel_cone_trace_45_degrees(texture3D probe, vec3 uvw_origin, vec3 uvw_dir, float p_bias) {
+vec4 voxel_cone_trace_45_degrees(texture3D probe, vec3 uvw_origin, vec3 uvw_dir, float p_bias, float max_mip) {
 	float max_distance = voxel_gi_ray_exit(uvw_origin, uvw_dir);
 	float dist = p_bias;
 	vec4 color = vec4(0.0);
+	float mip = dist >= 1.0 ? log2(dist) + 1.0 : 1.0;
 
 	const int MAX_DIFFUSE_STEPS = 10;
 	for (int step = 0; step < MAX_DIFFUSE_STEPS && dist < max_distance && color.a < 0.90; step++) {
-		float radius = max(1.0, dist);
 		vec3 uvw_pos = uvw_origin + dist * uvw_dir;
-		vec4 scolor = textureLod(sampler3D(probe, SAMPLER_LINEAR_WITH_MIPMAPS_CLAMP), uvw_pos, log2(radius) + 1.0);
-		color += (1.0 - color.a) * scolor;
-		dist += radius;
+		if (dist < 1.0) {
+			vec4 scolor = textureLod(sampler3D(probe, SAMPLER_LINEAR_WITH_MIPMAPS_CLAMP), uvw_pos, 1.0);
+			color += (1.0 - color.a) * scolor;
+			dist += 1.0;
+			mip = log2(max(1.0, dist)) + 1.0;
+		} else {
+			vec4 scolor = textureLod(sampler3D(probe, SAMPLER_LINEAR_WITH_MIPMAPS_CLAMP), uvw_pos, min(mip, max_mip));
+			color += (1.0 - color.a) * scolor;
+			dist *= 2.0;
+			mip += 1.0;
+		}
 	}
 
 	return color;
@@ -69,6 +97,7 @@ void voxel_gi_compute(uint index, vec3 position, vec3 normal, vec3 ref_vec, mat3
 
 	mat3 voxel_basis = voxel_gi_create_basis(normal);
 	float energy_scale = gi.dynamic_range * gi.exposure_normalization;
+	float max_mip = float(max(gi.mipmaps, 1u) - 1u);
 	const float INV_ALPHA_NORM = 1.0 / 0.92;
 
 	// Diffuse
@@ -82,7 +111,7 @@ void voxel_gi_compute(uint index, vec3 position, vec3 normal, vec3 ref_vec, mat3
 
 	for (int i = 0; i < 4; i++) {
 		vec3 uvw_dir = (voxel_basis * cone_dirs[i]) * cell_size;
-		vec4 cone_light = voxel_cone_trace_45_degrees(voxel_gi_textures[index], uvw_origin, uvw_dir, gi.bias);
+		vec4 cone_light = voxel_cone_trace_45_degrees(voxel_gi_textures[index], uvw_origin, uvw_dir, gi.bias, max_mip);
 
 		if (gi.blend_ambient) {
 			cone_light.rgb = mix(ambient, cone_light.rgb, min(1.0, cone_light.a * INV_ALPHA_NORM));
@@ -101,7 +130,7 @@ void voxel_gi_compute(uint index, vec3 position, vec3 normal, vec3 ref_vec, mat3
 	} else {
 		vec3 voxel_ref = normalize(xform3 * ref_vec);
 		float tan_angle = max(0.03, tan(roughness * 1.555088));
-		vec4 irr_light = voxel_cone_trace(voxel_gi_textures[index], uvw_origin, voxel_ref * cell_size, tan_angle, gi.bias);
+		vec4 irr_light = voxel_cone_trace(voxel_gi_textures[index], uvw_origin, voxel_ref * cell_size, tan_angle, gi.bias, max_mip);
 		if (gi.blend_ambient) {
 			irr_light.rgb = mix(environment, irr_light.rgb, min(1.0, irr_light.a * INV_ALPHA_NORM));
 		}
@@ -143,8 +172,7 @@ ivec2 probe_to_tex(ivec3 local_probe, int p_cascade) {
 }
 
 void sdfvoxel_gi_process(int cascade, vec3 cascade_pos, vec3 cam_pos, vec3 cam_normal, vec3 cam_specular_normal, float roughness, out vec3 diffuse_light, out vec3 specular_light) {
-	//	vec3 posf = cascade_pos + cam_normal * hddagi.normal_bias;
-	vec3 posf = cascade_pos + cam_normal;
+	vec3 posf = cascade_pos + cam_normal * hddagi.normal_bias;
 
 	ivec3 posi = ivec3(posf);
 	ivec3 base_probe = posi / PROBE_CELLS;
@@ -200,7 +228,7 @@ void sdfvoxel_gi_process(int cascade, vec3 cascade_pos, vec3 cam_pos, vec3 cam_n
 			weight_index |= 4;
 		}
 
-		weight *= max(0.2, occ_weights[weight_index]);
+		weight *= max(hddagi.occlusion_bias, occ_weights[weight_index]);
 
 		vec3 trilinear = vec3(1.0) - abs(probe_to_pos / float(PROBE_CELLS));
 
@@ -225,13 +253,13 @@ void sdfvoxel_gi_process(int cascade, vec3 cascade_pos, vec3 cam_pos, vec3 cam_n
 		}
 
 		vec3 probe_ref_full_light;
-		if (roughness > ROUGHNESS_TO_REFLECTION_TRESHOOLD) {
+		if (roughness > hddagi.reflection_roughness_threshold) {
 			probe_ref_full_light = texture(sampler2DArray(hddagi_lightprobe_diffuse, SAMPLER_LINEAR_CLAMP), vec3(tex_uv, float(cascade))).rgb;
 		} else {
 			probe_ref_full_light = vec3(0.0);
 		}
 
-		probe_ref_light = mix(probe_ref_light, probe_ref_full_light, smoothstep(ROUGHNESS_TO_REFLECTION_TRESHOOLD, 1.0, roughness));
+		probe_ref_light = mix(probe_ref_light, probe_ref_full_light, smoothstep(hddagi.reflection_roughness_threshold, 1.0, roughness));
 
 		specular_accum += probe_ref_light * weight;
 
@@ -334,7 +362,12 @@ void hddagi_process(vec3 vertex, vec3 normal, vec3 reflection, float roughness, 
 		reflection_light.rgb = specular;
 
 		ambient_light.rgb *= hddagi.energy;
-		reflection_light.rgb *= hddagi.energy;
+		reflection_light.rgb *= hddagi.specular_energy;
+		if (abs(hddagi.saturation - 1.0) > 0.001) {
+			const vec3 luma_w = vec3(0.2126, 0.7152, 0.0722);
+			ambient_light.rgb = max(vec3(0.0), mix(vec3(dot(ambient_light.rgb, luma_w)), ambient_light.rgb, hddagi.saturation));
+			reflection_light.rgb = max(vec3(0.0), mix(vec3(dot(reflection_light.rgb, luma_w)), reflection_light.rgb, hddagi.saturation));
+		}
 
 	} else {
 		ambient_light = vec4(0);

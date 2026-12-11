@@ -386,6 +386,7 @@ void GI::HDDAGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_r
 	frames_to_converge = p_requested_history_size;
 	version = gi->hddagi_current_version;
 	cascades.resize(num_cascades);
+	memset(cascade_dynamic_light_count, 0, sizeof(cascade_dynamic_light_count));
 
 	solid_cell_ratio = gi->hddagi_solid_cell_ratio;
 	solid_cell_count = uint32_t(float(cascade_size.x * cascade_size.y * cascade_size.z) * solid_cell_ratio);
@@ -636,6 +637,18 @@ void GI::HDDAGI::create(RID p_env, const Vector3 &p_world_position, uint32_t p_r
 	probe_bias = RendererSceneRenderRD::get_singleton()->environment_get_hddagi_probe_bias(p_env);
 	occlusion_bias = RendererSceneRenderRD::get_singleton()->environment_get_hddagi_occlusion_bias(p_env);
 	reads_sky = RendererSceneRenderRD::get_singleton()->environment_get_hddagi_read_sky_light(p_env);
+	diffuse_energy = RendererSceneRenderRD::get_singleton()->environment_get_hddagi_diffuse_energy(p_env);
+	specular_energy = RendererSceneRenderRD::get_singleton()->environment_get_hddagi_specular_energy(p_env);
+	sky_energy = RendererSceneRenderRD::get_singleton()->environment_get_hddagi_sky_energy(p_env);
+	saturation = RendererSceneRenderRD::get_singleton()->environment_get_hddagi_saturation(p_env);
+	bounce_saturation = RendererSceneRenderRD::get_singleton()->environment_get_hddagi_bounce_saturation(p_env);
+	normal_weight = RendererSceneRenderRD::get_singleton()->environment_get_hddagi_normal_weight(p_env);
+	last_cascade_fade = RendererSceneRenderRD::get_singleton()->environment_get_hddagi_last_cascade_fade(p_env);
+	probe_filter_strength = RendererSceneRenderRD::get_singleton()->environment_get_hddagi_probe_filter_strength(p_env);
+	reflection_roughness_threshold = RendererSceneRenderRD::get_singleton()->environment_get_hddagi_reflection_roughness_threshold(p_env);
+	reflection_filter_strength = RendererSceneRenderRD::get_singleton()->environment_get_hddagi_reflection_filter_strength(p_env);
+	frames_to_update_light_override = RendererSceneRenderRD::get_singleton()->environment_get_hddagi_frames_to_update_light_override(p_env);
+	inactive_probe_frames_override = RendererSceneRenderRD::get_singleton()->environment_get_hddagi_inactive_probe_frames_override(p_env);
 }
 
 void GI::HDDAGI::free_data() {
@@ -647,6 +660,7 @@ GI::HDDAGI::~HDDAGI() {
 		RD::get_singleton()->free_rid(c.light_process_buffer);
 		RD::get_singleton()->free_rid(c.light_process_dispatch_buffer);
 		RD::get_singleton()->free_rid(c.light_process_dispatch_buffer_copy);
+		RD::get_singleton()->free_rid(c.light_position_bufer);
 	}
 
 	RD::get_singleton()->free_rid(render_albedo);
@@ -656,6 +670,7 @@ GI::HDDAGI::~HDDAGI() {
 
 	RD::get_singleton()->free_rid(voxel_bits_tex);
 	RD::get_singleton()->free_rid(voxel_region_tex);
+	RD::get_singleton()->free_rid(voxel_disocclusion_tex);
 	RD::get_singleton()->free_rid(voxel_light_tex_data);
 	RD::get_singleton()->free_rid(voxel_light_neighbour_data);
 	RD::get_singleton()->free_rid(region_version_data);
@@ -704,6 +719,18 @@ void GI::HDDAGI::update(RID p_env, const Vector3 &p_world_position) {
 	normal_bias = RendererSceneRenderRD::get_singleton()->environment_get_hddagi_normal_bias(p_env);
 	probe_bias = RendererSceneRenderRD::get_singleton()->environment_get_hddagi_probe_bias(p_env);
 	occlusion_bias = RendererSceneRenderRD::get_singleton()->environment_get_hddagi_occlusion_bias(p_env);
+	diffuse_energy = RendererSceneRenderRD::get_singleton()->environment_get_hddagi_diffuse_energy(p_env);
+	specular_energy = RendererSceneRenderRD::get_singleton()->environment_get_hddagi_specular_energy(p_env);
+	sky_energy = RendererSceneRenderRD::get_singleton()->environment_get_hddagi_sky_energy(p_env);
+	saturation = RendererSceneRenderRD::get_singleton()->environment_get_hddagi_saturation(p_env);
+	bounce_saturation = RendererSceneRenderRD::get_singleton()->environment_get_hddagi_bounce_saturation(p_env);
+	normal_weight = RendererSceneRenderRD::get_singleton()->environment_get_hddagi_normal_weight(p_env);
+	last_cascade_fade = RendererSceneRenderRD::get_singleton()->environment_get_hddagi_last_cascade_fade(p_env);
+	probe_filter_strength = RendererSceneRenderRD::get_singleton()->environment_get_hddagi_probe_filter_strength(p_env);
+	reflection_roughness_threshold = RendererSceneRenderRD::get_singleton()->environment_get_hddagi_reflection_roughness_threshold(p_env);
+	reflection_filter_strength = RendererSceneRenderRD::get_singleton()->environment_get_hddagi_reflection_filter_strength(p_env);
+	frames_to_update_light_override = RendererSceneRenderRD::get_singleton()->environment_get_hddagi_frames_to_update_light_override(p_env);
+	inactive_probe_frames_override = RendererSceneRenderRD::get_singleton()->environment_get_hddagi_inactive_probe_frames_override(p_env);
 
 	int32_t drag_margin = REGION_CELLS / 2;
 
@@ -780,6 +807,28 @@ void GI::HDDAGI::update(RID p_env, const Vector3 &p_world_position) {
 }
 
 void GI::HDDAGI::update_light() {
+	RSE::EnvironmentHDDAGIFramesToUpdateLight effective_update = (frames_to_update_light_override >= 0 && frames_to_update_light_override < RSE::ENV_HDDAGI_UPDATE_LIGHT_MAX) ? RSE::EnvironmentHDDAGIFramesToUpdateLight(frames_to_update_light_override) : gi->hddagi_frames_to_update_light;
+	static const uint32_t frames_to_update_table[RSE::ENV_HDDAGI_UPDATE_LIGHT_MAX] = {
+		1, 2, 4, 8, 16
+	};
+	uint32_t frames_to_update = frames_to_update_table[effective_update];
+
+	bool any_dispatch = false;
+	for (uint32_t i = 0; i < cascades.size(); i++) {
+		HDDAGI::Cascade &cascade = cascades[i];
+		if (cascade_dynamic_light_count[i] > 0 || bounce_feedback > 0.001f || cascade.dynamic_lights_dirty) {
+			any_dispatch = true;
+			break;
+		}
+		if (cascade.dynamic_clear_frames_remaining > 0) {
+			any_dispatch = true;
+			break;
+		}
+	}
+	if (!any_dispatch) {
+		return;
+	}
+
 	RD::get_singleton()->draw_command_begin_label("HDDAGI Update dynamic Light");
 
 	/* Update dynamic light */
@@ -799,7 +848,7 @@ void GI::HDDAGI::update_light() {
 
 	push_constant.bounce_feedback = bounce_feedback;
 	push_constant.y_mult = y_mult;
-	push_constant.use_occlusion = uses_occlusion;
+	push_constant.bounce_saturation = bounce_saturation;
 	push_constant.probe_cell_size = REGION_CELLS;
 
 	RID area_light_atlas_dynamic_uniform_set;
@@ -818,22 +867,24 @@ void GI::HDDAGI::update_light() {
 
 	for (uint32_t i = 0; i < cascades.size(); i++) {
 		HDDAGI::Cascade &cascade = cascades[i];
+		if (cascade_dynamic_light_count[i] > 0 || bounce_feedback > 0.001f || cascade.dynamic_lights_dirty) {
+			cascade.dynamic_clear_frames_remaining = frames_to_update;
+		} else if (cascade.dynamic_clear_frames_remaining > 0) {
+			cascade.dynamic_clear_frames_remaining--;
+		} else {
+			continue;
+		}
+
 		push_constant.light_count = cascade_dynamic_light_count[i];
 		push_constant.cascade = i;
 		push_constant.dirty_dynamic_update = cascades[i].dynamic_lights_dirty;
 
 		cascades[i].dynamic_lights_dirty = false;
 
-		if (gi->hddagi_frames_to_update_light == RSE::ENV_HDDAGI_UPDATE_LIGHT_IN_1_FRAME) {
+		if (effective_update == RSE::ENV_HDDAGI_UPDATE_LIGHT_IN_1_FRAME) {
 			push_constant.process_offset = 0;
 			push_constant.process_increment = 1;
 		} else {
-			static const uint32_t frames_to_update_table[RSE::ENV_HDDAGI_UPDATE_LIGHT_MAX] = {
-				1, 2, 4, 8, 16
-			};
-
-			uint32_t frames_to_update = frames_to_update_table[gi->hddagi_frames_to_update_light];
-
 			push_constant.process_offset = RSG::rasterizer->get_frame_number() % frames_to_update;
 			push_constant.process_increment = frames_to_update;
 		}
@@ -866,7 +917,7 @@ void GI::HDDAGI::update_light() {
 void GI::HDDAGI::update_probes(RID p_env, SkyRD::Sky *p_sky, uint32_t p_view_count, const Projection *p_projections, const Vector3 *p_eye_offsets, const Transform3D &p_cam_transform) {
 	RD::get_singleton()->draw_command_begin_label("HDDAGI Update Probes");
 
-	HDDAGIShader::IntegratePushConstant push_constant;
+	HDDAGIShader::IntegratePushConstant push_constant = {};
 	push_constant.grid_size[0] = cascade_size[0];
 	push_constant.grid_size[1] = cascade_size[1];
 	push_constant.grid_size[2] = cascade_size[2];
@@ -878,10 +929,12 @@ void GI::HDDAGI::update_probes(RID p_env, SkyRD::Sky *p_sky, uint32_t p_view_cou
 	static const uint32_t frames_to_update_table[RSE::ENV_HDDAGI_INACTIVE_PROBE_MAX] = {
 		1, 2, 4, 8
 	};
-	push_constant.inactive_update_frames = frames_to_update_table[gi->inactive_probe_frames];
+	RSE::EnvironmentHDDAGIInactiveProbeFrames effective_inactive = (inactive_probe_frames_override >= 0 && inactive_probe_frames_override < RSE::ENV_HDDAGI_INACTIVE_PROBE_MAX) ? RSE::EnvironmentHDDAGIInactiveProbeFrames(inactive_probe_frames_override) : gi->inactive_probe_frames;
+	push_constant.inactive_update_frames = frames_to_update_table[effective_inactive];
 	push_constant.global_frame = RSG::rasterizer->get_frame_number();
 	push_constant.history_size = frames_to_converge;
 	push_constant.ray_bias = probe_bias;
+	push_constant.probe_filter_strength = probe_filter_strength;
 	push_constant.store_ambient_texture = RendererSceneRenderRD::get_singleton()->environment_get_volumetric_fog_enabled(p_env);
 
 	const float sky_irradiance_border_size = p_sky != nullptr ? p_sky->uv_border_size : 0.0f;
@@ -895,15 +948,21 @@ void GI::HDDAGI::update_probes(RID p_env, SkyRD::Sky *p_sky, uint32_t p_view_cou
 	int32_t probe_divisor = REGION_CELLS;
 
 	if (reads_sky && p_env.is_valid()) {
-		push_constant.sky_energy = RendererSceneRenderRD::get_singleton()->environment_get_bg_energy_multiplier(p_env);
+		push_constant.sky_energy = RendererSceneRenderRD::get_singleton()->environment_get_bg_energy_multiplier(p_env) * sky_energy;
 
 		if (RendererSceneRenderRD::get_singleton()->environment_get_background(p_env) == RSE::ENV_BG_CLEAR_COLOR) {
+			if (RendererSceneRenderRD::get_singleton()->is_using_physical_light_units()) {
+				push_constant.sky_energy *= RendererSceneRenderRD::get_singleton()->environment_get_bg_intensity(p_env);
+			}
 			push_constant.sky_flags |= HDDAGIShader::IntegratePushConstant::SKY_FLAGS_MODE_COLOR;
 			Color c = RSG::texture_storage->get_default_clear_color().srgb_to_linear();
 			push_constant.sky_color_or_orientation[0] = c.r;
 			push_constant.sky_color_or_orientation[1] = c.g;
 			push_constant.sky_color_or_orientation[2] = c.b;
 		} else if (RendererSceneRenderRD::get_singleton()->environment_get_background(p_env) == RSE::ENV_BG_COLOR) {
+			if (RendererSceneRenderRD::get_singleton()->is_using_physical_light_units()) {
+				push_constant.sky_energy *= RendererSceneRenderRD::get_singleton()->environment_get_bg_intensity(p_env);
+			}
 			push_constant.sky_flags |= HDDAGIShader::IntegratePushConstant::SKY_FLAGS_MODE_COLOR;
 			Color c = RendererSceneRenderRD::get_singleton()->environment_get_bg_color(p_env);
 			push_constant.sky_color_or_orientation[0] = c.r;
@@ -1048,7 +1107,7 @@ void GI::HDDAGI::update_probes(RID p_env, SkyRD::Sky *p_sky, uint32_t p_view_cou
 		RD::get_singleton()->compute_list_dispatch_threads(compute_list, probe_axis_count.x * LIGHTPROBE_OCT_SIZE, probe_axis_count.y * probe_axis_count.z * LIGHTPROBE_OCT_SIZE, 1);
 	}
 
-	if (using_probe_filter) {
+	if (using_probe_filter && probe_filter_strength > 0.001f) {
 		RD::get_singleton()->compute_list_add_barrier(compute_list);
 
 		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, gi->hddagi_shader.integrate_pipeline[HDDAGIShader::INTEGRATE_MODE_FILTER].get_rid());
@@ -1409,7 +1468,7 @@ void GI::HDDAGI::pre_process_gi(const Transform3D &p_transform, RenderDataRD *p_
 	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
 	/* Update general HDDAGI Buffer */
 
-	HDDAGIData hddagi_data;
+	HDDAGIData hddagi_data = {};
 
 	hddagi_data.grid_size[0] = cascade_size[0];
 	hddagi_data.grid_size[1] = cascade_size[1];
@@ -1424,13 +1483,16 @@ void GI::HDDAGI::pre_process_gi(const Transform3D &p_transform, RenderDataRD *p_
 	hddagi_data.y_mult = y_mult;
 	hddagi_data.normal_bias = normal_bias;
 	hddagi_data.reflection_bias = reflection_bias;
-	hddagi_data.esm_strength = 1.0;
-	// A fraction of the last cascade's half size, at least the two probes
-	// the cascades blend over.
-	const float half_extent_probes = float(hddagi_data.probe_axis_size[0] - 1) * 0.5;
-	hddagi_data.last_cascade_fade = MAX(2.0f, half_extent_probes * float(GLOBAL_GET_CACHED(float, "rendering/global_illumination/hddagi/last_cascade_fade")));
+	hddagi_data.specular_energy = energy * specular_energy;
+	// A fraction of the last cascade's half size.
+	const float half_extent_probes = float(hddagi_data.probe_axis_size[0] - 1) * 0.5f;
+	hddagi_data.last_cascade_fade = MAX(1.0f, half_extent_probes * last_cascade_fade);
+	hddagi_data.reflection_roughness_threshold = reflection_roughness_threshold;
+	hddagi_data.occlusion_bias = occlusion_bias;
+	hddagi_data.saturation = saturation;
+	hddagi_data.normal_weight = normal_weight;
 
-	hddagi_data.energy = energy;
+	hddagi_data.energy = energy * diffuse_energy;
 
 	for (int32_t i = 0; i < int32_t(hddagi_data.max_cascades); i++) {
 		HDDAGIData::ProbeCascadeData &c = hddagi_data.cascades[i];
@@ -1508,6 +1570,8 @@ void GI::HDDAGI::pre_process_gi(const Transform3D &p_transform, RenderDataRD *p_
 		AABB cascade_aabb;
 		cascade_aabb.position = Vector3((Vector3i(1, 1, 1) * -(cascade_size >> 1) + cascade.position)) * cascade.cell_size;
 		cascade_aabb.size = Vector3(1, 1, 1) * cascade_size * cascade.cell_size;
+		cascade_aabb.position.y /= y_mult;
+		cascade_aabb.size.y /= y_mult;
 
 		for (uint32_t j = 0; j < p_render_data->hddagi_update_data->positional_light_count; j++) {
 			if (idx == HDDAGI::MAX_DYNAMIC_LIGHTS) {
@@ -1741,8 +1805,8 @@ void GI::HDDAGI::render_region(Ref<RenderSceneBuffersRD> p_render_buffers, int p
 	static const uint32_t frames_to_update_table[RSE::ENV_HDDAGI_INACTIVE_PROBE_MAX] = {
 		1, 2, 4, 8
 	};
-
-	push_constant.probe_update_frames = frames_to_update_table[gi->inactive_probe_frames];
+	RSE::EnvironmentHDDAGIInactiveProbeFrames effective_inactive = (inactive_probe_frames_override >= 0 && inactive_probe_frames_override < RSE::ENV_HDDAGI_INACTIVE_PROBE_MAX) ? RSE::EnvironmentHDDAGIInactiveProbeFrames(inactive_probe_frames_override) : gi->inactive_probe_frames;
+	push_constant.probe_update_frames = frames_to_update_table[effective_inactive];
 
 	push_constant.cascade = cascade;
 	push_constant.occlusion_offset = 0;
@@ -1914,6 +1978,7 @@ void GI::HDDAGI::render_region(Ref<RenderSceneBuffersRD> p_render_buffers, int p
 
 		cascades[cascade].static_lights_dirty = true;
 		cascades[cascade].dynamic_lights_dirty = true;
+		cascades[cascade].dynamic_clear_frames_remaining = 16;
 	}
 
 	{ // Probe Neighbors (no barrier needed)
@@ -2016,6 +2081,8 @@ void GI::HDDAGI::render_static_lights(RenderDataRD *p_render_data, Ref<RenderSce
 			AABB cascade_aabb;
 			cascade_aabb.position = Vector3((Vector3i(1, 1, 1) * -(cascade_size >> 1) + cc.position)) * cc.cell_size;
 			cascade_aabb.size = Vector3(1, 1, 1) * cascade_size * cc.cell_size;
+			cascade_aabb.position.y /= y_mult;
+			cascade_aabb.size.y /= y_mult;
 
 			int idx = 0;
 
@@ -2142,7 +2209,7 @@ void GI::HDDAGI::render_static_lights(RenderDataRD *p_render_data, Ref<RenderSce
 	dl_push_constant.probe_axis_size[2] = probe_axis_count[2];
 	dl_push_constant.bounce_feedback = 0.0; // this is static light, do not multibounce yet
 	dl_push_constant.y_mult = y_mult;
-	dl_push_constant.use_occlusion = uses_occlusion;
+	dl_push_constant.bounce_saturation = 1.0f;
 	dl_push_constant.probe_cell_size = REGION_CELLS;
 
 	//all must be processed
@@ -2567,24 +2634,25 @@ void GI::VoxelGIInstance::update(bool p_update_light_instances, const Vector<RID
 	uint32_t light_count = 0;
 
 	if (p_update_light_instances || p_dynamic_objects.size() > 0) {
-		light_count = MIN(gi->voxel_gi_max_lights, (uint32_t)p_light_instances.size());
+		uint32_t max_input_lights = MIN(gi->voxel_gi_max_lights, (uint32_t)p_light_instances.size());
 
 		{
 			Transform3D to_cell = gi->voxel_gi_get_to_cell_xform(probe);
 			Transform3D to_probe_xform = to_cell * transform.affine_inverse();
 
-			//update lights
+			//update lights (compact write_idx so skipped sky-only directional lights don't leave holes or drop trailing lights)
 
-			for (uint32_t i = 0; i < light_count; i++) {
-				VoxelGILight &l = gi->voxel_gi_lights[i];
+			for (uint32_t i = 0; i < (uint32_t)p_light_instances.size() && light_count < max_input_lights; i++) {
 				RID light_instance = p_light_instances[i];
 				RID light = light_storage->light_instance_get_base_light(light_instance);
 
-				l.type = RSG::light_storage->light_get_type(light);
-				if (l.type == RSE::LIGHT_DIRECTIONAL && RSG::light_storage->light_directional_get_sky_mode(light) == RSE::LIGHT_DIRECTIONAL_SKY_MODE_SKY_ONLY) {
-					light_count--;
+				RSE::LightType light_type = RSG::light_storage->light_get_type(light);
+				if (light_type == RSE::LIGHT_DIRECTIONAL && RSG::light_storage->light_directional_get_sky_mode(light) == RSE::LIGHT_DIRECTIONAL_SKY_MODE_SKY_ONLY) {
 					continue;
 				}
+
+				VoxelGILight &l = gi->voxel_gi_lights[light_count++];
+				l.type = light_type;
 
 				l.attenuation = RSG::light_storage->light_get_param(light, RSE::LIGHT_PARAM_ATTENUATION);
 				l.energy = RSG::light_storage->light_get_param(light, RSE::LIGHT_PARAM_ENERGY) * RSG::light_storage->light_get_param(light, RSE::LIGHT_PARAM_INDIRECT_ENERGY);
@@ -2786,6 +2854,14 @@ void GI::VoxelGIInstance::update(bool p_update_light_instances, const Vector<RID
 		Transform3D to_probe_xform = to_world_xform.affine_inverse();
 
 		AABB probe_aabb(Vector3(), octree_size);
+		Vector3 ps = octree_size / gi->voxel_gi_get_bounds(probe).size;
+		float cell_size = (1.0 / MAX(MAX(ps.x, ps.y), ps.z)); // probe size relative to 1 unit in world space
+		float dynamic_range = gi->voxel_gi_get_dynamic_range(probe);
+		float propagation = gi->voxel_gi_get_propagation(probe);
+		float exposure_normalization = 1.0;
+		if (RendererSceneRenderRD::get_singleton()->is_using_physical_light_units()) {
+			exposure_normalization = gi->voxel_gi_get_baked_exposure_normalization(probe);
+		}
 
 		RID dynamic_object_lighting_area_light_atlas_uniform_set;
 		{
@@ -2820,6 +2896,9 @@ void GI::VoxelGIInstance::update(bool p_update_light_instances, const Vector<RID
 			//aabb = aabb.intersection(probe_aabb); //intersect
 			aabb.position = begin;
 			aabb.size = end - begin;
+			if (aabb.size.x <= 0.0f || aabb.size.y <= 0.0f || aabb.size.z <= 0.0f) {
+				continue;
+			}
 
 			//print_line("aabb: " + aabb);
 
@@ -2873,22 +2952,14 @@ void GI::VoxelGIInstance::update(bool p_update_light_instances, const Vector<RID
 				}
 				RendererSceneRenderRD::get_singleton()->cull_argument[0] = instance;
 
-				float exposure_normalization = 1.0;
-				if (RendererSceneRenderRD::get_singleton()->is_using_physical_light_units()) {
-					exposure_normalization = gi->voxel_gi_get_baked_exposure_normalization(probe);
-				}
-
 				RendererSceneRenderRD::get_singleton()->_render_material(to_world_xform * xform, cm, fm, true, RendererSceneRenderRD::get_singleton()->cull_argument, dynamic_maps[0].fb, Rect2i(Vector2i(), rect.size), exposure_normalization);
-
-				Vector3 ps = octree_size / gi->voxel_gi_get_bounds(probe).size;
-				float cell_size = (1.0 / MAX(MAX(ps.x, ps.y), ps.z)); // probe size relative to 1 unit in world space
 
 				VoxelGIDynamicPushConstant push_constant;
 				memset(&push_constant, 0, sizeof(VoxelGIDynamicPushConstant));
 				push_constant.limits[0] = octree_size.x;
 				push_constant.limits[1] = octree_size.y;
 				push_constant.limits[2] = octree_size.z;
-				push_constant.light_count = p_light_instances.size();
+				push_constant.light_count = light_count;
 				push_constant.x_dir[0] = x_dir[0];
 				push_constant.x_dir[1] = x_dir[1];
 				push_constant.x_dir[2] = x_dir[2];
@@ -2901,7 +2972,7 @@ void GI::VoxelGIInstance::update(bool p_update_light_instances, const Vector<RID
 				push_constant.z_base = xform.origin[z_axis];
 				push_constant.z_sign = (z_flip ? -1.0 : 1.0);
 				push_constant.pos_multiplier = float(1.0) / multiplier;
-				push_constant.dynamic_range = gi->voxel_gi_get_dynamic_range(probe);
+				push_constant.dynamic_range = dynamic_range;
 				push_constant.flip_x = x_flip;
 				push_constant.flip_y = y_flip;
 				push_constant.rect_pos[0] = rect.position[0];
@@ -2913,7 +2984,7 @@ void GI::VoxelGIInstance::update(bool p_update_light_instances, const Vector<RID
 				push_constant.prev_rect_size[0] = 0;
 				push_constant.prev_rect_size[1] = 0;
 				push_constant.on_mipmap = false;
-				push_constant.propagation = gi->voxel_gi_get_propagation(probe);
+				push_constant.propagation = propagation;
 				push_constant.cell_size = cell_size;
 				push_constant.pad[0] = 0;
 				push_constant.pad[1] = 0;
@@ -3452,6 +3523,7 @@ void GI::init(SkyRD *p_sky) {
 	}
 	default_voxel_gi_buffer = RD::get_singleton()->uniform_buffer_create(sizeof(VoxelGIData) * MAX_VOXEL_GI_INSTANCES);
 	resolution_shift = RenderingServer::gi_get_project_resolution();
+	voxel_gi_without_sampler = RD::get_singleton()->sampler_is_format_supported_for_filter(RD::DATA_FORMAT_R8G8_UINT, RD::SAMPLER_FILTER_LINEAR);
 }
 
 void GI::free() {
@@ -3749,7 +3821,7 @@ void GI::process_gi(Ref<RenderSceneBuffersRD> p_render_buffers, const RID *p_nor
 	push_constant.proj_info[1] = -2.0f / (internal_size.y * projections[0].columns[1][1]);
 	push_constant.proj_info[2] = (1.0f - projections[0].columns[2][0]) / projections[0].columns[0][0];
 	push_constant.proj_info[3] = (1.0f + projections[0].columns[2][1]) / projections[0].columns[1][1];
-	push_constant.res_shift = shift;
+	push_constant.res_shift = shift | (use_lumen_lite ? (1u << 8) : 0u);
 
 	bool use_hddagi = p_render_buffers->has_custom_data(RB_SCOPE_HDDAGI);
 	bool use_voxel_gi_instances = push_constant.max_voxel_gi_instances > 0;
@@ -3777,7 +3849,7 @@ void GI::process_gi(Ref<RenderSceneBuffersRD> p_render_buffers, const RID *p_nor
 		pipeline_specialization |= SHADER_SPECIALIZATION_USE_VRS;
 	}
 
-	bool without_sampler = RD::get_singleton()->sampler_is_format_supported_for_filter(RD::DATA_FORMAT_R8G8_UINT, RD::SAMPLER_FILTER_LINEAR);
+	bool without_sampler = voxel_gi_without_sampler;
 	Mode mode;
 	if (use_hddagi) {
 		if (use_voxel_gi_instances) {
@@ -3818,7 +3890,7 @@ void GI::process_gi(Ref<RenderSceneBuffersRD> p_render_buffers, const RID *p_nor
 				RD::Uniform(RD::UNIFORM_TYPE_IMAGE, 2, !use_hddagi ? hddagi_default_3d_tex : hddagi->voxel_region_tex),
 				RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 3, !use_hddagi ? default_3d_tex : hddagi->voxel_light_tex),
 				RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 4, !use_hddagi ? default_2d_array_tex : hddagi->lightprobe_specular_tex),
-				RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, !use_hddagi ? default_2d_array_tex : (hddagi->using_probe_filter ? hddagi->lightprobe_diffuse_filter_tex : hddagi->lightprobe_diffuse_tex)),
+				RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 5, !use_hddagi ? default_2d_array_tex : hddagi->get_lightprobe_diffuse_texture()),
 				RD::Uniform(RD::UNIFORM_TYPE_TEXTURE, 6, !use_hddagi ? Vector<RID>({ default_3d_tex, default_3d_tex }) : hddagi->get_lightprobe_occlusion_textures()),
 				RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 7, RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED)),
 				RD::Uniform(RD::UNIFORM_TYPE_SAMPLER, 8, RendererRD::MaterialStorage::get_singleton()->sampler_rd_get_default(RSE::CANVAS_ITEM_TEXTURE_FILTER_LINEAR_WITH_MIPMAPS, RSE::CANVAS_ITEM_TEXTURE_REPEAT_DISABLED)),
@@ -3853,7 +3925,7 @@ void GI::process_gi(Ref<RenderSceneBuffersRD> p_render_buffers, const RID *p_nor
 		process_lumen_lite(compute_list, p_render_buffers, p_normal_roughness_slices[0], projections[0], p_cam_transform, size, shift);
 	}
 
-	if (use_hddagi && hddagi->using_reflection_filter) {
+	if (use_hddagi && hddagi->using_reflection_filter && hddagi->reflection_filter_strength > 0.001f) {
 		uint32_t filter_pipeline_specialization = 0;
 		if (shift > 0) {
 			filter_pipeline_specialization |= FILTER_SHADER_SPECIALIZATION_HALF_RES;
@@ -3862,7 +3934,7 @@ void GI::process_gi(Ref<RenderSceneBuffersRD> p_render_buffers, const RID *p_nor
 			filter_pipeline_specialization |= FILTER_SHADER_SPECIALIZATION_USE_FULL_PROJECTION_MATRIX;
 		}
 
-		FilterPushConstant filter_push_constant;
+		FilterPushConstant filter_push_constant = {};
 		filter_push_constant.orthogonal = push_constant.orthogonal;
 		filter_push_constant.z_near = push_constant.z_near;
 		filter_push_constant.z_far = push_constant.z_far;
@@ -3871,7 +3943,8 @@ void GI::process_gi(Ref<RenderSceneBuffersRD> p_render_buffers, const RID *p_nor
 		filter_push_constant.proj_info[2] = push_constant.proj_info[2];
 		filter_push_constant.proj_info[3] = push_constant.proj_info[3];
 		filter_push_constant.res_shift = shift;
-		filter_push_constant.pad = 0;
+		filter_push_constant.roughness_threshold = hddagi->reflection_roughness_threshold;
+		filter_push_constant.filter_strength = hddagi->reflection_filter_strength;
 
 		RD::get_singleton()->compute_list_bind_compute_pipeline(compute_list, filter_pipelines[filter_pipeline_specialization][shift > 0 ? FILTER_MODE_BILATERAL_HALF_SIZE : FILTER_MODE_BILATERAL]);
 		// The barriers below restart the compute list with the push constant it holds, which must be

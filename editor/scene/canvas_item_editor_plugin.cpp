@@ -2682,6 +2682,7 @@ bool CanvasItemEditor::_gui_input_select(const Ref<InputEvent> &p_event) {
 				for (CanvasItem *E : selitems) {
 					editor_selection->add_node(E);
 				}
+				editor_selection->update();
 			}
 
 			_reset_drag();

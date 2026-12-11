@@ -163,6 +163,7 @@ private:
 	bool checked = false;
 	bool draw_warning = false;
 	bool draw_prop_warning = false;
+	bool draw_mixed = false;
 	bool keying = false;
 	bool deletable = false;
 	bool label_overlayed = false;

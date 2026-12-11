@@ -31,8 +31,10 @@
 #include "control_editor_plugin.h"
 
 #include "core/object/callable_mp.h"
+#include "core/object/class_db.h"
 #include "editor/editor_node.h"
 #include "editor/editor_undo_redo_manager.h"
+#include "editor/inspector/multi_node_edit.h"
 #include "editor/scene/canvas_item_editor_plugin.h"
 #include "editor/themes/editor_scale.h"
 #include "scene/gui/button.h"
@@ -449,7 +451,15 @@ EditorPropertySizeFlags::EditorPropertySizeFlags() {
 }
 
 bool EditorInspectorPluginControl::can_handle(Object *p_object) {
-	return Object::cast_to<Control>(p_object) != nullptr;
+	if (Object::cast_to<Control>(p_object) != nullptr) {
+		return true;
+	}
+	const MultiNodeEdit *mne = Object::cast_to<MultiNodeEdit>(p_object);
+	if (mne) {
+		const StringName cls = mne->get_edited_class_name();
+		return cls == SNAME("Control") || ClassDB::is_parent_class(cls, SNAME("Control"));
+	}
+	return false;
 }
 
 void EditorInspectorPluginControl::parse_category(Object *p_object, const String &p_category) {
@@ -472,8 +482,15 @@ void EditorInspectorPluginControl::parse_group(Object *p_object, const String &p
 }
 
 bool EditorInspectorPluginControl::parse_property(Object *p_object, const Variant::Type p_type, const String &p_path, const PropertyHint p_hint, const String &p_hint_text, const BitField<PropertyUsageFlags> p_usage, const bool p_wide) {
-	Control *control = Object::cast_to<Control>(p_object);
-	if (!control) {
+	bool is_control_or_multi = Object::cast_to<Control>(p_object) != nullptr;
+	if (!is_control_or_multi) {
+		const MultiNodeEdit *mne = Object::cast_to<MultiNodeEdit>(p_object);
+		if (mne) {
+			const StringName cls = mne->get_edited_class_name();
+			is_control_or_multi = (cls == SNAME("Control") || ClassDB::is_parent_class(cls, SNAME("Control")));
+		}
+	}
+	if (!is_control_or_multi) {
 		return false;
 	}
 

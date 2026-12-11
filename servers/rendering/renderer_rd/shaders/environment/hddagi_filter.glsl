@@ -48,38 +48,30 @@ layout(push_constant, std430) uniform Params {
 
 	ivec2 filter_dir;
 	uint res_shift; // Reflections for one pixel in 1 << res_shift each way, with sc_half_res.
-	uint pad;
+	float roughness_threshold;
+
+	float filter_strength;
+	float pad0;
+	float pad1;
+	float pad2;
 }
 params;
 
-vec3 reconstruct_position(ivec2 screen_pos) {
+// View-space Z reconstruction (matches reverse-Z in gi.glsl; only Z is needed for bilateral depth weight).
+float reconstruct_depth_z(ivec2 screen_pos) {
+	float d = texelFetch(sampler2D(depth_buffer, linear_sampler), screen_pos, 0).r;
 	if (sc_use_full_projection_matrix) {
-		vec4 pos;
-		pos.xy = (2.0 * vec2(screen_pos) / vec2(scene_data.screen_size)) - 1.0;
-		pos.z = texelFetch(sampler2D(depth_buffer, linear_sampler), screen_pos, 0).r * 2.0 - 1.0;
-		pos.w = 1.0;
-
-		pos = scene_data.inv_projection[params.view_index] * pos;
-
-		return pos.xyz / pos.w;
+		mat4 inv_proj = scene_data.inv_projection[params.view_index];
+		return (inv_proj[2].z * d + inv_proj[3].z) / (inv_proj[2].w * d + inv_proj[3].w);
 	} else {
-		vec3 pos;
-		pos.z = texelFetch(sampler2D(depth_buffer, linear_sampler), screen_pos, 0).r;
-
-		pos.z = pos.z * 2.0 - 1.0;
+		float ndc_z = d * 2.0 - 1.0;
+		float z;
 		if (params.orthogonal) {
-			pos.z = ((pos.z + (params.z_far + params.z_near) / (params.z_far - params.z_near)) * (params.z_far - params.z_near)) / 2.0;
+			z = -(ndc_z * (params.z_far - params.z_near) - (params.z_far + params.z_near)) * 0.5;
 		} else {
-			pos.z = 2.0 * params.z_near * params.z_far / (params.z_far + params.z_near - pos.z * (params.z_far - params.z_near));
+			z = 2.0 * params.z_near * params.z_far / (params.z_far + params.z_near + ndc_z * (params.z_far - params.z_near));
 		}
-		pos.z = -pos.z;
-
-		pos.xy = vec2(screen_pos) * params.proj_info.xy + params.proj_info.zw;
-		if (!params.orthogonal) {
-			pos.xy *= pos.z;
-		}
-
-		return pos;
+		return -z;
 	}
 }
 
@@ -121,23 +113,28 @@ void copy_through(ivec2 p_pos) {
 
 void main() {
 	ivec2 pos = ivec2(gl_GlobalInvocationID.xy);
+	ivec2 dst_size = imageSize(dst_specular_buffer);
+	if (any(greaterThanEqual(pos, dst_size))) {
+		return;
+	}
 
 	ivec2 depth_pos = pos;
 	if (sc_half_res) {
-		depth_pos <<= params.res_shift;
+		depth_pos = min(depth_pos << params.res_shift, scene_data.screen_size - 1);
 	}
 
 	vec4 normal_roughness = fetch_normal_and_roughness(depth_pos);
 
-	if (normal_roughness.rgb == vec3(0.0) || normal_roughness.a >= ROUGHNESS_TO_REFLECTION_TRESHOOLD) {
+	if (normal_roughness.rgb == vec3(0.0) || normal_roughness.a >= params.roughness_threshold) {
 		copy_through(pos);
 		return;
 	}
 
-	float depth = reconstruct_position(depth_pos).z;
+	float depth = reconstruct_depth_z(depth_pos);
 
-	vec4 specular_accum = vec4(0);
-	float total_weight = 0;
+	vec3 specular_rgb_accum = vec3(0.0);
+	float specular_alpha_accum = 0.0;
+	float total_weight = 0.0;
 	float diffuse_blend = texelFetch(sampler2D(blend_buffer, linear_sampler), pos, 0).r;
 
 #ifdef HALF_SIZE
@@ -148,41 +145,52 @@ void main() {
 #endif
 
 	// A mirror has one direction per pixel and nothing to smooth out, a rougher surface
-	// has them spread out by the dither: the blur grows with the roughness, so that sharp
-	// reflections stay sharp.
-	float spread = clamp(normal_roughness.a / ROUGHNESS_TO_REFLECTION_TRESHOOLD * 1.5, 0.0, 1.0);
-	int radius = int(ceil(float(base_radius) * spread));
+	// has them spread out: the blur grows with roughness and reflection_filter_strength.
+	float spread = clamp(normal_roughness.a / max(params.roughness_threshold, 0.001) * 1.5, 0.0, 1.0);
+	int max_radius = int(float(base_radius) * 2.0);
+	int radius = clamp(int(ceil(float(base_radius) * spread * params.filter_strength)), 0, max_radius);
+	if (radius == 0) {
+		copy_through(pos);
+		return;
+	}
 	float depth_scale = 1.0 / (0.1 * abs(depth) + 0.2);
+	float inv_radius_plus_one = 1.0 / float(radius + 1);
+	ivec2 max_pos = dst_size - 1;
+	ivec2 max_screen = scene_data.screen_size - 1;
 
 	for (int i = -radius; i <= radius; i++) {
-		ivec2 read_pos = pos + params.filter_dir * i;
-		vec4 specular;
-		specular.rgb = texelFetch(sampler2D(specular_buffer, linear_sampler), read_pos, 0).rgb;
-		specular.a = texelFetch(sampler2D(blend_buffer, linear_sampler), read_pos, 0).g;
-		if (sc_half_res) {
-			read_pos <<= params.res_shift;
+		ivec2 read_pos = clamp(pos + params.filter_dir * i, ivec2(0), max_pos);
+		ivec2 sample_depth_pos = sc_half_res ? min(read_pos << params.res_shift, max_screen) : read_pos;
+
+		vec4 nr = fetch_normal_and_roughness(sample_depth_pos);
+		float dp = max(0.0, dot(nr.rgb, normal_roughness.rgb));
+		float rough_w = max(0.0, 1.0 - abs(nr.a - normal_roughness.a) * 4.0);
+		if (dp <= 0.0 || rough_w <= 0.0) {
+			continue;
 		}
-		float d = reconstruct_position(read_pos).z;
-		vec4 nr = fetch_normal_and_roughness(read_pos);
+		float d = reconstruct_depth_z(sample_depth_pos);
 
 		// A tent over the kernel, not a box: no edge to the blur.
-		float weight = 1.0 - float(abs(i)) / float(radius + 1);
+		float weight = 1.0 - float(abs(i)) * inv_radius_plus_one;
 		weight *= exp(-abs(depth - d) * depth_scale);
-		float dp = max(0.0, dot(nr.rgb, normal_roughness.rgb));
-		dp = pow(dp, 4.0); // The more curvature, the less filter.
-		weight *= dp;
-		weight *= max(0.0, 1.0 - abs(nr.a - normal_roughness.a) * 4.0);
+		dp *= dp;
+		dp *= dp; // dp^4: the more curvature, the less filter.
+		weight *= dp * rough_w;
 
-		if (weight > 0.0) {
-			specular_accum += specular * weight;
+		if (weight > 0.0001) {
+			float spec_a = texelFetch(sampler2D(blend_buffer, linear_sampler), read_pos, 0).g;
+			if (spec_a > 0.0) {
+				vec3 spec_rgb = texelFetch(sampler2D(specular_buffer, linear_sampler), read_pos, 0).rgb;
+				specular_rgb_accum += spec_rgb * (spec_a * weight);
+				specular_alpha_accum += spec_a * weight;
+			}
 			total_weight += weight;
 		}
 	}
 
-	if (total_weight > 0.0) {
-		specular_accum /= total_weight;
-	}
+	vec3 out_rgb = specular_alpha_accum > 0.0001 ? (specular_rgb_accum / specular_alpha_accum) : vec3(0.0);
+	float out_a = total_weight > 0.0 ? (specular_alpha_accum / total_weight) : 0.0;
 
-	imageStore(dst_specular_buffer, pos, uvec4(rgbe_encode(specular_accum.rgb)));
-	imageStore(dst_blend_buffer, pos, vec4(diffuse_blend, specular_accum.a, 0, 0));
+	imageStore(dst_specular_buffer, pos, uvec4(rgbe_encode(out_rgb)));
+	imageStore(dst_blend_buffer, pos, vec4(diffuse_blend, out_a, 0.0, 0.0));
 }

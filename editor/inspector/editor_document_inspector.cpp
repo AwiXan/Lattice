@@ -53,17 +53,35 @@ void EditorDocumentInspector::_update() {
 
 	ObjectID id = history ? history->get_current() : ObjectID();
 	Object *wanted = ObjectDB::get_instance(id);
-	if (!wanted) {
+	if (wanted) {
+		fallback_multi_edit.unref();
+	} else {
 		// What the history pointed at is gone - the scene was reloaded, an undo
 		// made the node anew - while something is still selected: that, rather
 		// than nothing until another node is clicked and this one again.
 		Node *root = editor_data.get_edited_scene_root(index);
 		if (root) {
 			const List<Node *> selected = EditorNode::get_singleton()->get_editor_selection()->get_top_selected_node_list_for(root);
-			if (!selected.is_empty()) {
+			if (selected.size() > 1) {
+				Ref<MultiNodeEdit> mne = memnew(MultiNodeEdit);
+				mne->set_edited_scene_root(root);
+				for (Node *sel_node : selected) {
+					mne->add_node(root->get_path_to(sel_node));
+				}
+				if (fallback_multi_edit.is_null() || !mne->is_same_selection(fallback_multi_edit.ptr())) {
+					fallback_multi_edit = mne;
+				}
+				wanted = fallback_multi_edit.ptr();
+				id = wanted->get_instance_id();
+			} else if (!selected.is_empty()) {
+				fallback_multi_edit.unref();
 				wanted = selected.front()->get();
 				id = wanted->get_instance_id();
+			} else {
+				fallback_multi_edit.unref();
 			}
+		} else {
+			fallback_multi_edit.unref();
 		}
 	}
 	if (id == shown) {

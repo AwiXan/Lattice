@@ -66,23 +66,35 @@ void TextureStreaming::MaterialFeedbackBuffer::clear() {
 	ERR_NOT_ON_RENDER_THREAD;
 	rid_map.clear();
 
+	if (buffer.is_null()) {
+		return;
+	}
+
 	RD::get_singleton()->buffer_clear(buffer, 0, buffer_size);
 }
 
 void TextureStreaming::MaterialFeedbackBuffer::resize() {
 	uint32_t material_info_count = TextureStreaming::get_singleton()->material_info_owner.get_count();
 	uint32_t material_info_count_bytes = material_info_count * 4;
-	if (buffer_size >= material_info_count_bytes && material_info_count_bytes > 0) {
+	uint32_t required_size = Math::nearest_power_of_2_templated(MAX(4096u, material_info_count_bytes));
+	if (buffer.is_valid() && buffer_size >= required_size) {
 		return;
 	}
 
 	// Free the old buffer before creating a new one to avoid RID leaks.
 	if (buffer.is_valid()) {
 		RD::get_singleton()->free_rid(buffer);
+		buffer = RID();
+		buffer_size = 0;
 	}
 
-	buffer_size = Math::nearest_power_of_2_templated(MAX(4096u, material_info_count_bytes));
-	buffer = RD::get_singleton()->storage_buffer_create(buffer_size, Vector<uint8_t>(), 0, RD::BufferCreationBits::BUFFER_CREATION_AS_STORAGE_BIT);
+	buffer = RD::get_singleton()->storage_buffer_create(required_size, Vector<uint8_t>(), 0, RD::BufferCreationBits::BUFFER_CREATION_AS_STORAGE_BIT);
+	if (buffer.is_null()) {
+		rid_map.clear();
+		return;
+	}
+
+	buffer_size = required_size;
 
 	// Make the vector match the size of the buffer
 	rid_map.resize(buffer_size / 4);
@@ -363,7 +375,9 @@ void TextureStreaming::_render_thread_specific_initialization() {
 			mb->resize();
 			mb->clear();
 
-			RD::get_singleton()->set_resource_name(mb->buffer, "MaterialFeedbackBuffer_" + itos(buffer.get_id()));
+			if (mb->buffer.is_valid()) {
+				RD::get_singleton()->set_resource_name(mb->buffer, "MaterialFeedbackBuffer_" + itos(buffer.get_id()));
+			}
 		}
 	}
 
@@ -404,7 +418,12 @@ void TextureStreaming::_feedback_frame_done_callback_render_thread() {
 
 	// Submit the current feedback buffer
 	MaterialFeedbackBuffer *mb = feedback_buffer_owner.get_or_null(current_feedback_buffer);
-	RD::get_singleton()->buffer_get_data_async(mb->buffer, callable_mp(this, &TextureStreaming::_feedback_handle_data).bind(current_feedback_buffer));
+	if (mb && mb->buffer.is_valid()) {
+		RD::get_singleton()->buffer_get_data_async(mb->buffer, callable_mp(this, &TextureStreaming::_feedback_handle_data).bind(current_feedback_buffer));
+	} else {
+		MutexLock lock(buffer_pool_mutex);
+		buffer_pool.push_back(current_feedback_buffer);
+	}
 	feedback_buffer_last_submit_ticks = current_ticks;
 
 	// Swap to the next buffer

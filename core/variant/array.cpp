@@ -218,10 +218,12 @@ void Array::assign(const Array &p_array) {
 	const ContainerTypeValidate &typed = _p->typed;
 	const ContainerTypeValidate &source_typed = p_array._p->typed;
 
-	if (typed == source_typed || typed.type == Variant::NIL || (source_typed.type == Variant::OBJECT && typed.can_reference(source_typed))) {
+	if (typed == source_typed || typed.type == Variant::NIL || (source_typed.type == Variant::OBJECT && typed.can_reference(source_typed)) ||
+			(!typed.is_nested() && source_typed.type == typed.type && (typed.type == Variant::ARRAY || typed.type == Variant::DICTIONARY))) {
 		// from same to same or
 		// from anything to variants or
-		// from subclasses to base classes
+		// from subclasses to base classes or
+		// from nested container to untyped outer container of same kind
 		_p->array = p_array._p->array;
 		return;
 	}
@@ -249,7 +251,15 @@ void Array::assign(const Array &p_array) {
 	array.resize(size);
 	Variant *data = array.ptrw();
 
-	if (source_typed.type == Variant::NIL && typed.type != Variant::OBJECT) {
+	if (typed.is_nested() && (source_typed.type == Variant::NIL || source_typed.type == typed.type)) {
+		for (int i = 0; i < size; i++) {
+			Variant elem = source[i];
+			if (!typed.validate(elem, "assign")) {
+				ERR_FAIL_MSG(vformat(R"(Unable to convert array index %d from "%s" to "%s".)", i, Variant::get_type_name(source[i].get_type()), Variant::get_type_name(typed.type)));
+			}
+			data[i] = elem;
+		}
+	} else if (source_typed.type == Variant::NIL && typed.type != Variant::OBJECT) {
 		// from variants to primitives
 		for (int i = 0; i < size; i++) {
 			const Variant *value = source + i;
@@ -312,6 +322,9 @@ Error Array::resize(int p_new_size) {
 		Variant *write = _p->array.ptrw();
 		for (int i = old_size; i < p_new_size; i++) {
 			VariantInternal::initialize(&write[i], variant_type);
+			if (_p->typed.is_nested()) {
+				_p->typed.validate(write[i], "resize");
+			}
 		}
 	}
 	return err;
@@ -869,6 +882,13 @@ Variant Array::max() const {
 
 const void *Array::id() const {
 	return _p;
+}
+
+Array::Array(const Array &p_from, const ContainerType &p_element_type) {
+	_p = memnew(ArrayPrivate);
+	_p->refcount.init();
+	set_typed(p_element_type);
+	assign(p_from);
 }
 
 Array::Array(const Array &p_from, uint32_t p_type, const StringName &p_class_name, const Variant &p_script) {

@@ -414,7 +414,7 @@ private:
 
 			float bounce_feedback;
 			float y_mult;
-			uint32_t use_occlusion;
+			float bounce_saturation;
 			uint32_t probe_cell_size;
 
 			int32_t probe_axis_size[3];
@@ -456,7 +456,9 @@ private:
 			int32_t world_offset[3];
 			uint32_t sky_flags;
 
-			int32_t scroll[3];
+			float probe_filter_strength;
+			float pad_int0;
+			float pad_int1;
 			float sky_energy;
 
 			float sky_color_or_orientation[3];
@@ -692,6 +694,7 @@ public:
 
 			bool static_lights_dirty = true;
 			bool dynamic_lights_dirty = true;
+			uint32_t dynamic_clear_frames_remaining = 16;
 
 			struct LightProcessCell { // this struct is unused, but remains as reference for size
 				uint32_t position;
@@ -766,7 +769,18 @@ public:
 
 		RID cascades_ubo;
 
-		bool uses_occlusion = false;
+		float diffuse_energy = 1.0f;
+		float specular_energy = 1.0f;
+		float sky_energy = 1.0f;
+		float saturation = 1.0f;
+		float bounce_saturation = 1.0f;
+		float normal_weight = 1.0f;
+		float last_cascade_fade = 0.25f;
+		float probe_filter_strength = 0.7f;
+		float reflection_roughness_threshold = 0.35f;
+		float reflection_filter_strength = 1.0f;
+		int frames_to_update_light_override = -1;
+		int inactive_probe_frames_override = -1;
 		float bounce_feedback = 0.5;
 		bool reads_sky = true;
 		float energy = 1.0;
@@ -799,7 +813,7 @@ public:
 		void update_cascades();
 
 		RID get_lightprobe_diffuse_texture() {
-			if (using_probe_filter) {
+			if (using_probe_filter && probe_filter_strength > 0.001f) {
 				return lightprobe_diffuse_filter_tex;
 			} else {
 				return lightprobe_diffuse_tex;
@@ -899,11 +913,16 @@ public:
 		float reflection_bias;
 
 		int32_t probe_axis_size[3];
-		float esm_strength;
+		float specular_energy;
 
 		// In probes: how far in from its edge the last cascade fades out.
 		float last_cascade_fade;
-		uint32_t pad3[3];
+		float reflection_roughness_threshold;
+		float occlusion_bias;
+		float saturation;
+
+		float normal_weight;
+		float pad4[3];
 
 		struct ProbeCascadeData {
 			float position[3]; //offset of (0,0,0) in world coordinates
@@ -991,6 +1010,7 @@ public:
 	// GI is worked out for one pixel in 1 << resolution_shift each way: 0 at
 	// full resolution, 1 at half, 2 at a quarter, 3 at an eighth.
 	uint32_t resolution_shift = 0;
+	bool voxel_gi_without_sampler = false;
 	GiShaderRD shader;
 	RID shader_version;
 	PipelineDeferredRD pipelines[SHADER_SPECIALIZATION_VARIATIONS][MODE_MAX];
@@ -1016,7 +1036,12 @@ public:
 
 		int32_t filter_dir[2];
 		uint32_t res_shift;
-		uint32_t pad;
+		float roughness_threshold;
+
+		float filter_strength;
+		float pad0;
+		float pad1;
+		float pad2;
 	};
 
 	HddagiFilterShaderRD filter_shader;

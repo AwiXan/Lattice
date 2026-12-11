@@ -210,9 +210,36 @@ macro_rules! __variant_type_id {
     (string_array) => { $crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_ARRAY };
     (dictionary) => { $crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_DICTIONARY };
     (Dictionary) => { $crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_DICTIONARY };
+    (packed_byte_array) => { $crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY };
+    (PackedByteArray) => { $crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY };
+    (packed_int32_array) => { $crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_PACKED_INT32_ARRAY };
+    (PackedInt32Array) => { $crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_PACKED_INT32_ARRAY };
+    (packed_float32_array) => { $crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_PACKED_FLOAT32_ARRAY };
+    (PackedFloat32Array) => { $crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_PACKED_FLOAT32_ARRAY };
+    (packed_vector3_array) => { $crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_PACKED_VECTOR3_ARRAY };
+    (PackedVector3Array) => { $crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_PACKED_VECTOR3_ARRAY };
     (variant) => { $crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_NIL };
     (Variant) => { $crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_NIL };
     (void) => { $crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_NIL };
+}
+
+#[macro_export]
+macro_rules! __default_arg {
+    (array) => { std::ptr::null() };
+    (Array) => { std::ptr::null() };
+    (dictionary) => { std::ptr::null() };
+    (Dictionary) => { std::ptr::null() };
+    (packed_byte_array) => { &[] as &[u8] };
+    (PackedByteArray) => { &[] as &[u8] };
+    (packed_int32_array) => { &[] as &[i32] };
+    (PackedInt32Array) => { &[] as &[i32] };
+    (packed_float32_array) => { &[] as &[f32] };
+    (PackedFloat32Array) => { &[] as &[f32] };
+    (packed_vector3_array) => { &[] as &[[f32; 3]] };
+    (PackedVector3Array) => { &[] as &[[f32; 3]] };
+    (variant) => { std::ptr::null() };
+    (Variant) => { std::ptr::null() };
+    ($other:ident) => { Default::default() };
 }
 
 #[macro_export]
@@ -231,6 +258,8 @@ macro_rules! __unpack_arg {
     (Vector2, $arg:expr) => { $crate::godot_ffi::variant_to_vector2($arg) };
     (vector3, $arg:expr) => { $crate::godot_ffi::variant_to_vector3($arg) };
     (Vector3, $arg:expr) => { $crate::godot_ffi::variant_to_vector3($arg) };
+    (basis, $arg:expr) => { $crate::godot_ffi::variant_to_basis($arg) };
+    (Basis, $arg:expr) => { $crate::godot_ffi::variant_to_basis($arg) };
     (transform3d, $arg:expr) => { $crate::godot_ffi::variant_to_transform3d($arg) };
     (Transform3D, $arg:expr) => { $crate::godot_ffi::variant_to_transform3d($arg) };
     (string, $arg:expr) => { $crate::godot_ffi::variant_to_rust_string($arg) };
@@ -241,6 +270,14 @@ macro_rules! __unpack_arg {
     (Array, $arg:expr) => { $arg };
     (dictionary, $arg:expr) => { $arg };
     (Dictionary, $arg:expr) => { $arg };
+    (packed_byte_array, $arg:expr) => { $crate::godot_ffi::variant_packed_byte_array_as_slice($arg) };
+    (PackedByteArray, $arg:expr) => { $crate::godot_ffi::variant_packed_byte_array_as_slice($arg) };
+    (packed_int32_array, $arg:expr) => { $crate::godot_ffi::variant_packed_int32_array_as_slice($arg) };
+    (PackedInt32Array, $arg:expr) => { $crate::godot_ffi::variant_packed_int32_array_as_slice($arg) };
+    (packed_float32_array, $arg:expr) => { $crate::godot_ffi::variant_packed_float32_array_as_slice($arg) };
+    (PackedFloat32Array, $arg:expr) => { $crate::godot_ffi::variant_packed_float32_array_as_slice($arg) };
+    (packed_vector3_array, $arg:expr) => { $crate::godot_ffi::variant_packed_vector3_array_as_slice($arg) };
+    (PackedVector3Array, $arg:expr) => { $crate::godot_ffi::variant_packed_vector3_array_as_slice($arg) };
     (variant, $arg:expr) => { $arg };
     (Variant, $arg:expr) => { $arg };
 }
@@ -261,6 +298,8 @@ macro_rules! __pack_return {
     (Vector2, $ret:expr, $val:expr) => { $crate::godot_ffi::variant_from_vector2($ret, $val) };
     (vector3, $ret:expr, $val:expr) => { $crate::godot_ffi::variant_from_vector3($ret, $val) };
     (Vector3, $ret:expr, $val:expr) => { $crate::godot_ffi::variant_from_vector3($ret, $val) };
+    (basis, $ret:expr, $val:expr) => { $crate::godot_ffi::variant_from_basis($ret, &$val) };
+    (Basis, $ret:expr, $val:expr) => { $crate::godot_ffi::variant_from_basis($ret, &$val) };
     (transform3d, $ret:expr, $val:expr) => { $crate::godot_ffi::variant_from_transform3d($ret, &$val) };
     (Transform3D, $ret:expr, $val:expr) => { $crate::godot_ffi::variant_from_transform3d($ret, &$val) };
     (string, $ret:expr, $val:expr) => { $crate::godot_ffi::variant_from_string($ret, &$val) };
@@ -270,1397 +309,534 @@ macro_rules! __pack_return {
     (array, $ret:expr, $val:expr) => {
         $crate::godot_ffi::variant_from_array($ret);
         for item in $val {
-            let mut v = $crate::godot_ffi::VariantBuffer { data: [0u8; 48] };
+            let mut v = $crate::godot_ffi::VariantBuffer::zeroed();
             $crate::godot_ffi::variant_from_object(v.data.as_mut_ptr() as *mut std::ffi::c_void, item);
             $crate::godot_ffi::array_append($ret, v.data.as_ptr() as $crate::godot_ffi::GDExtensionConstVariantPtr);
-            $crate::godot_ffi::variant_destroy(v.data.as_mut_ptr() as *mut std::ffi::c_void);
         }
     };
     (Array, $ret:expr, $val:expr) => {
         $crate::godot_ffi::variant_from_array($ret);
         for item in $val {
-            let mut v = $crate::godot_ffi::VariantBuffer { data: [0u8; 48] };
+            let mut v = $crate::godot_ffi::VariantBuffer::zeroed();
             $crate::godot_ffi::variant_from_object(v.data.as_mut_ptr() as *mut std::ffi::c_void, item);
             $crate::godot_ffi::array_append($ret, v.data.as_ptr() as $crate::godot_ffi::GDExtensionConstVariantPtr);
-            $crate::godot_ffi::variant_destroy(v.data.as_mut_ptr() as *mut std::ffi::c_void);
         }
     };
     (string_array, $ret:expr, $val:expr) => {
         $crate::godot_ffi::variant_from_array($ret);
         for s in $val {
-            let mut v = $crate::godot_ffi::VariantBuffer { data: [0u8; 48] };
+            let mut v = $crate::godot_ffi::VariantBuffer::zeroed();
             $crate::godot_ffi::variant_from_string(v.data.as_mut_ptr() as *mut std::ffi::c_void, &s);
             $crate::godot_ffi::array_append($ret, v.data.as_ptr() as $crate::godot_ffi::GDExtensionConstVariantPtr);
-            $crate::godot_ffi::variant_destroy(v.data.as_mut_ptr() as *mut std::ffi::c_void);
         }
     };
     (Dictionary, $ret:expr, $val:expr) => {
-        let _ = &$val;
-        $crate::godot_ffi::variant_from_dictionary($ret);
+        $crate::godot_ffi::IntoGodotDictionary::write_to_dictionary_variant($val, $ret);
     };
     (dictionary, $ret:expr, $val:expr) => {
-        let _ = &$val;
-        $crate::godot_ffi::variant_from_dictionary($ret);
+        $crate::godot_ffi::IntoGodotDictionary::write_to_dictionary_variant($val, $ret);
     };
     (void, $ret:expr, $val:expr) => { let _ = ($ret, $val); };
 }
 
 #[macro_export]
+macro_rules! __unpack_ptr_arg {
+    (bool, $ptr:expr, $_buf:expr) => { if $ptr.is_null() { false } else { *($ptr as *const u8) != 0 } };
+    (f32, $ptr:expr, $_buf:expr) => { if $ptr.is_null() { 0.0 } else { *($ptr as *const f64) as f32 } };
+    (float, $ptr:expr, $_buf:expr) => { if $ptr.is_null() { 0.0 } else { *($ptr as *const f64) as f32 } };
+    (f64, $ptr:expr, $_buf:expr) => { if $ptr.is_null() { 0.0 } else { *($ptr as *const f64) } };
+    (i32, $ptr:expr, $_buf:expr) => { if $ptr.is_null() { 0 } else { *($ptr as *const i64) as i32 } };
+    (int, $ptr:expr, $_buf:expr) => { if $ptr.is_null() { 0 } else { *($ptr as *const i64) as i32 } };
+    (i64, $ptr:expr, $_buf:expr) => { if $ptr.is_null() { 0 } else { *($ptr as *const i64) } };
+    (u32, $ptr:expr, $_buf:expr) => { if $ptr.is_null() { 0 } else { *($ptr as *const i64) as u32 } };
+    (u64, $ptr:expr, $_buf:expr) => { if $ptr.is_null() { 0 } else { *($ptr as *const i64) as u64 } };
+    (u8, $ptr:expr, $_buf:expr) => { if $ptr.is_null() { 0 } else { *($ptr as *const i64) as u8 } };
+    (vector2, $ptr:expr, $_buf:expr) => { if $ptr.is_null() { [0.0; 2] } else { *($ptr as *const [f32; 2]) } };
+    (Vector2, $ptr:expr, $_buf:expr) => { if $ptr.is_null() { [0.0; 2] } else { *($ptr as *const [f32; 2]) } };
+    (vector3, $ptr:expr, $_buf:expr) => { if $ptr.is_null() { [0.0; 3] } else { *($ptr as *const [f32; 3]) } };
+    (Vector3, $ptr:expr, $_buf:expr) => { if $ptr.is_null() { [0.0; 3] } else { *($ptr as *const [f32; 3]) } };
+    (basis, $ptr:expr, $_buf:expr) => {
+        if $ptr.is_null() {
+            [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+        } else {
+            *($ptr as *const [f32; 9])
+        }
+    };
+    (Basis, $ptr:expr, $_buf:expr) => {
+        if $ptr.is_null() {
+            [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]
+        } else {
+            *($ptr as *const [f32; 9])
+        }
+    };
+    (transform3d, $ptr:expr, $_buf:expr) => {
+        if $ptr.is_null() {
+            [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]
+        } else {
+            *($ptr as *const [f32; 12])
+        }
+    };
+    (Transform3D, $ptr:expr, $_buf:expr) => {
+        if $ptr.is_null() {
+            [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0]
+        } else {
+            *($ptr as *const [f32; 12])
+        }
+    };
+    (string, $ptr:expr, $_buf:expr) => {
+        if $ptr.is_null() { String::new() } else { $crate::godot_ffi::string_ptr_to_rust_string($ptr) }
+    };
+    (String, $ptr:expr, $_buf:expr) => {
+        if $ptr.is_null() { String::new() } else { $crate::godot_ffi::string_ptr_to_rust_string($ptr) }
+    };
+    (object, $ptr:expr, $_buf:expr) => {
+        if $ptr.is_null() { std::ptr::null_mut() } else { *($ptr as *const $crate::godot_ffi::GDExtensionObjectPtr) }
+    };
+    (Object, $ptr:expr, $_buf:expr) => {
+        if $ptr.is_null() { std::ptr::null_mut() } else { *($ptr as *const $crate::godot_ffi::GDExtensionObjectPtr) }
+    };
+    (array, $ptr:expr, $buf:expr) => {
+        {
+            if !$ptr.is_null() {
+                if let Some(ctor) = $crate::godot_ffi::get_cached_from_type_ctor($crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_ARRAY) {
+                    ctor($buf.data.as_mut_ptr() as *mut std::ffi::c_void, $ptr);
+                }
+            }
+            $buf.data.as_ptr() as $crate::godot_ffi::GDExtensionConstVariantPtr
+        }
+    };
+    (Array, $ptr:expr, $buf:expr) => {
+        {
+            if !$ptr.is_null() {
+                if let Some(ctor) = $crate::godot_ffi::get_cached_from_type_ctor($crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_ARRAY) {
+                    ctor($buf.data.as_mut_ptr() as *mut std::ffi::c_void, $ptr);
+                }
+            }
+            $buf.data.as_ptr() as $crate::godot_ffi::GDExtensionConstVariantPtr
+        }
+    };
+    (dictionary, $ptr:expr, $buf:expr) => {
+        {
+            if !$ptr.is_null() {
+                if let Some(ctor) = $crate::godot_ffi::get_cached_from_type_ctor($crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_DICTIONARY) {
+                    ctor($buf.data.as_mut_ptr() as *mut std::ffi::c_void, $ptr);
+                }
+            }
+            $buf.data.as_ptr() as $crate::godot_ffi::GDExtensionConstVariantPtr
+        }
+    };
+    (Dictionary, $ptr:expr, $buf:expr) => {
+        {
+            if !$ptr.is_null() {
+                if let Some(ctor) = $crate::godot_ffi::get_cached_from_type_ctor($crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_DICTIONARY) {
+                    ctor($buf.data.as_mut_ptr() as *mut std::ffi::c_void, $ptr);
+                }
+            }
+            $buf.data.as_ptr() as $crate::godot_ffi::GDExtensionConstVariantPtr
+        }
+    };
+    (packed_byte_array, $ptr:expr, $_buf:expr) => {
+        $crate::godot_ffi::packed_byte_array_as_slice($ptr)
+    };
+    (PackedByteArray, $ptr:expr, $_buf:expr) => {
+        $crate::godot_ffi::packed_byte_array_as_slice($ptr)
+    };
+    (packed_int32_array, $ptr:expr, $_buf:expr) => {
+        $crate::godot_ffi::packed_int32_array_as_slice($ptr)
+    };
+    (PackedInt32Array, $ptr:expr, $_buf:expr) => {
+        $crate::godot_ffi::packed_int32_array_as_slice($ptr)
+    };
+    (packed_float32_array, $ptr:expr, $_buf:expr) => {
+        $crate::godot_ffi::packed_float32_array_as_slice($ptr)
+    };
+    (PackedFloat32Array, $ptr:expr, $_buf:expr) => {
+        $crate::godot_ffi::packed_float32_array_as_slice($ptr)
+    };
+    (packed_vector3_array, $ptr:expr, $_buf:expr) => {
+        $crate::godot_ffi::packed_vector3_array_as_slice($ptr)
+    };
+    (PackedVector3Array, $ptr:expr, $_buf:expr) => {
+        $crate::godot_ffi::packed_vector3_array_as_slice($ptr)
+    };
+    (variant, $ptr:expr, $buf:expr) => {
+        if $ptr.is_null() {
+            $buf.data.as_ptr() as $crate::godot_ffi::GDExtensionConstVariantPtr
+        } else {
+            $ptr as $crate::godot_ffi::GDExtensionConstVariantPtr
+        }
+    };
+    (Variant, $ptr:expr, $buf:expr) => {
+        if $ptr.is_null() {
+            $buf.data.as_ptr() as $crate::godot_ffi::GDExtensionConstVariantPtr
+        } else {
+            $ptr as $crate::godot_ffi::GDExtensionConstVariantPtr
+        }
+    };
+}
+
+#[macro_export]
+macro_rules! __pack_ptr_return {
+    (bool, $ret:expr, $val:expr) => { *($ret as *mut u8) = if $val { 1 } else { 0 }; };
+    (f32, $ret:expr, $val:expr) => { *($ret as *mut f64) = $val as f64; };
+    (float, $ret:expr, $val:expr) => { *($ret as *mut f64) = $val as f64; };
+    (f64, $ret:expr, $val:expr) => { *($ret as *mut f64) = $val; };
+    (i32, $ret:expr, $val:expr) => { *($ret as *mut i64) = $val as i64; };
+    (int, $ret:expr, $val:expr) => { *($ret as *mut i64) = $val as i64; };
+    (i64, $ret:expr, $val:expr) => { *($ret as *mut i64) = $val; };
+    (u32, $ret:expr, $val:expr) => { *($ret as *mut i64) = $val as i64; };
+    (u64, $ret:expr, $val:expr) => { *($ret as *mut i64) = $val as i64; };
+    (u8, $ret:expr, $val:expr) => { *($ret as *mut i64) = $val as i64; };
+    (vector2, $ret:expr, $val:expr) => { *($ret as *mut [f32; 2]) = $val; };
+    (Vector2, $ret:expr, $val:expr) => { *($ret as *mut [f32; 2]) = $val; };
+    (vector3, $ret:expr, $val:expr) => { *($ret as *mut [f32; 3]) = $val; };
+    (Vector3, $ret:expr, $val:expr) => { *($ret as *mut [f32; 3]) = $val; };
+    (basis, $ret:expr, $val:expr) => { *($ret as *mut [f32; 9]) = $val; };
+    (Basis, $ret:expr, $val:expr) => { *($ret as *mut [f32; 9]) = $val; };
+    (transform3d, $ret:expr, $val:expr) => { *($ret as *mut [f32; 12]) = $val; };
+    (Transform3D, $ret:expr, $val:expr) => { *($ret as *mut [f32; 12]) = $val; };
+    (string, $ret:expr, $val:expr) => { $crate::godot_ffi::write_rust_string_to_godot_string($ret, &$val); };
+    (String, $ret:expr, $val:expr) => { $crate::godot_ffi::write_rust_string_to_godot_string($ret, &$val); };
+    (object, $ret:expr, $val:expr) => { *($ret as *mut $crate::godot_ffi::GDExtensionObjectPtr) = $val; };
+    (Object, $ret:expr, $val:expr) => { *($ret as *mut $crate::godot_ffi::GDExtensionObjectPtr) = $val; };
+    (array, $ret:expr, $val:expr) => {
+        let mut vb = $crate::godot_ffi::VariantBuffer::zeroed();
+        $crate::__pack_return!(array, vb.data.as_mut_ptr() as *mut std::ffi::c_void, $val);
+        $crate::godot_ffi::destroy_type_ptr($crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_ARRAY, $ret);
+        if let Some(ctor) = $crate::godot_ffi::get_cached_to_type_ctor($crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_ARRAY) {
+            ctor($ret, vb.data.as_mut_ptr() as *mut std::ffi::c_void);
+        }
+    };
+    (Array, $ret:expr, $val:expr) => {
+        $crate::__pack_ptr_return!(array, $ret, $val);
+    };
+    (string_array, $ret:expr, $val:expr) => {
+        let mut vb = $crate::godot_ffi::VariantBuffer::zeroed();
+        $crate::__pack_return!(string_array, vb.data.as_mut_ptr() as *mut std::ffi::c_void, $val);
+        $crate::godot_ffi::destroy_type_ptr($crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_ARRAY, $ret);
+        if let Some(ctor) = $crate::godot_ffi::get_cached_to_type_ctor($crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_ARRAY) {
+            ctor($ret, vb.data.as_mut_ptr() as *mut std::ffi::c_void);
+        }
+    };
+    (Dictionary, $ret:expr, $val:expr) => {
+        let mut vb = $crate::godot_ffi::VariantBuffer::zeroed();
+        $crate::__pack_return!(Dictionary, vb.data.as_mut_ptr() as *mut std::ffi::c_void, $val);
+        $crate::godot_ffi::destroy_type_ptr($crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_DICTIONARY, $ret);
+        if let Some(ctor) = $crate::godot_ffi::get_cached_to_type_ctor($crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_DICTIONARY) {
+            ctor($ret, vb.data.as_mut_ptr() as *mut std::ffi::c_void);
+        }
+    };
+    (dictionary, $ret:expr, $val:expr) => {
+        $crate::__pack_ptr_return!(Dictionary, $ret, $val);
+    };
+    (void, $ret:expr, $val:expr) => { let _ = ($ret, $val); };
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __ptrcall_guard {
+    ($args:expr,) => {
+        let _ = $args;
+    };
+    ($args:expr, $($idx:tt),+) => {
+        if $args.is_null() {
+            return;
+        }
+    };
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __invoke_rust {
+    (self_method, $Class:ident, $method:ident, $instance:expr, $($arg:ident),*) => {
+        $crate::macros::with_instance_user_data::<$Class, _>($instance, |obj| obj.$method($($arg),*))
+    };
+    (host_method, $Class:ident, $method:ident, $instance:expr, $($arg:ident),*) => {
+        $crate::macros::with_instance_user_data_and_host::<$Class, _>($instance, |obj, host| obj.$method(host, $($arg),*))
+    };
+    (static_method, $Class:ident, $method:ident, $instance:expr, $($arg:ident),*) => {
+        {
+            let _ = $instance;
+            Some($Class::$method($($arg),*))
+        }
+    };
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __unpack_call_args {
+    (strict, $args:expr, $arg_count:expr, $( ($idx:tt, $buf:ident, $arg:ident, $t:ident, $n:literal) ),*) => {
+        $(
+            let $arg = if $idx == 0 {
+                $crate::__unpack_arg!($t, *$args.add($idx))
+            } else if $arg_count > $idx {
+                $crate::__unpack_arg!($t, *$args.add($idx))
+            } else {
+                $crate::__default_arg!($t)
+            };
+        )*
+    };
+    (defaulted, $args:expr, $arg_count:expr, $( ($idx:tt, $buf:ident, $arg:ident, $t:ident, $n:literal) ),*) => {
+        $(
+            let $arg = if $args.is_null() || $arg_count <= $idx {
+                $crate::__default_arg!($t)
+            } else {
+                $crate::__unpack_arg!($t, *$args.add($idx))
+            };
+        )*
+    };
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __call_guard {
+    (strict, $has_ret:expr, $ret:expr, $args:expr, $arg_count:expr, $($idx:tt),+) => {
+        if $args.is_null() || $arg_count < 1 {
+            if $has_ret && !$ret.is_null() {
+                $crate::godot_ffi::variant_new_nil($ret);
+            }
+            return;
+        }
+    };
+    (strict, $has_ret:expr, $ret:expr, $args:expr, $arg_count:expr,) => {
+        let _ = ($has_ret, $ret, $args, $arg_count);
+    };
+    (defaulted, $has_ret:expr, $ret:expr, $args:expr, $arg_count:expr,) => {
+        let _ = ($has_ret, $ret, $args, $arg_count);
+    };
+    (defaulted, $has_ret:expr, $ret:expr, $args:expr, $arg_count:expr, $($idx:tt),+) => {
+        let _ = ($has_ret, $ret);
+    };
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __bind_method_trampolines {
+    (
+        @emit
+        $lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident,
+        $mode:ident, $arity_kind:ident, $flags:expr, $has_ret:expr, $ret_t:ident, $defaults:tt,
+        [ $( ($idx:tt, $buf:ident, $arg:ident, $t:ident, $n:literal) ),* ]
+    ) => {
+        {
+            unsafe extern "C" fn __call(
+                _method_userdata: *mut std::ffi::c_void,
+                instance: $crate::godot_ffi::GDExtensionClassInstancePtr,
+                args: *const $crate::godot_ffi::GDExtensionConstVariantPtr,
+                arg_count: $crate::godot_ffi::GDExtensionInt,
+                ret: $crate::godot_ffi::GDExtensionVariantPtr,
+                error: *mut $crate::godot_ffi::GDExtensionCallError,
+            ) {
+                if !error.is_null() {
+                    (*error).error = $crate::godot_ffi::GDEXTENSION_CALL_OK;
+                }
+                $crate::__call_guard!($arity_kind, $has_ret, ret, args, arg_count, $($idx),*);
+                $crate::__unpack_call_args!($arity_kind, args, arg_count, $( ($idx, $buf, $arg, $t, $n) ),*);
+                let res = $crate::__invoke_rust!($mode, $Class, $method, instance, $($arg),*);
+                if $has_ret {
+                    if let Some(val) = res {
+                        if !ret.is_null() {
+                            $crate::__pack_return!($ret_t, ret, val);
+                        }
+                    } else if !ret.is_null() {
+                        $crate::godot_ffi::variant_new_nil(ret);
+                    }
+                } else {
+                    let _ = (ret, res);
+                }
+            }
+
+            unsafe extern "C" fn __ptrcall(
+                _method_userdata: *mut std::ffi::c_void,
+                instance: $crate::godot_ffi::GDExtensionClassInstancePtr,
+                args: *const *const std::ffi::c_void,
+                ret: *mut std::ffi::c_void,
+            ) {
+                $crate::__ptrcall_guard!(args, $($idx),*);
+                $(
+                    let mut $buf = $crate::godot_ffi::VariantBuffer::zeroed();
+                    let $arg = $crate::__unpack_ptr_arg!($t, *args.add($idx), &mut $buf);
+                )*
+                let res = $crate::__invoke_rust!($mode, $Class, $method, instance, $($arg),*);
+                if $has_ret {
+                    if let Some(val) = res {
+                        if !ret.is_null() {
+                            $crate::__pack_ptr_return!($ret_t, ret, val);
+                        }
+                    }
+                } else {
+                    let _ = (ret, res);
+                }
+            }
+
+            $crate::__register_trampolines!(
+                $lib, $class_sn, $name, __call, __ptrcall, $flags, $has_ret, $ret_t,
+                &[ $( ($crate::__variant_type_id!($t), $n) ),* ],
+                $defaults
+            );
+        }
+    };
+    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, $mode:ident, $flags:expr, $has_ret:expr, $ret_t:ident, $defaults:tt, []) => {
+        $crate::__bind_method_trampolines!(@emit $lib, $class_sn, $Class, $name, $method, $mode, strict, $flags, $has_ret, $ret_t, $defaults, [])
+    };
+    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, $mode:ident, $flags:expr, $has_ret:expr, $ret_t:ident, none, [($t0:ident, $n0:literal)]) => {
+        $crate::__bind_method_trampolines!(@emit $lib, $class_sn, $Class, $name, $method, $mode, strict, $flags, $has_ret, $ret_t, none, [(0, _b0, a0, $t0, $n0)])
+    };
+    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, $mode:ident, $flags:expr, $has_ret:expr, $ret_t:ident, ($defaults:expr), [($t0:ident, $n0:literal)]) => {
+        $crate::__bind_method_trampolines!(@emit $lib, $class_sn, $Class, $name, $method, $mode, defaulted, $flags, $has_ret, $ret_t, ($defaults), [(0, _b0, a0, $t0, $n0)])
+    };
+    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, $mode:ident, $flags:expr, $has_ret:expr, $ret_t:ident, none, [($t0:ident, $n0:literal), ($t1:ident, $n1:literal)]) => {
+        $crate::__bind_method_trampolines!(@emit $lib, $class_sn, $Class, $name, $method, $mode, strict, $flags, $has_ret, $ret_t, none, [(0, _b0, a0, $t0, $n0), (1, _b1, a1, $t1, $n1)])
+    };
+    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, $mode:ident, $flags:expr, $has_ret:expr, $ret_t:ident, ($defaults:expr), [($t0:ident, $n0:literal), ($t1:ident, $n1:literal)]) => {
+        $crate::__bind_method_trampolines!(@emit $lib, $class_sn, $Class, $name, $method, $mode, defaulted, $flags, $has_ret, $ret_t, ($defaults), [(0, _b0, a0, $t0, $n0), (1, _b1, a1, $t1, $n1)])
+    };
+    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, $mode:ident, $flags:expr, $has_ret:expr, $ret_t:ident, none, [($t0:ident, $n0:literal), ($t1:ident, $n1:literal), ($t2:ident, $n2:literal)]) => {
+        $crate::__bind_method_trampolines!(@emit $lib, $class_sn, $Class, $name, $method, $mode, strict, $flags, $has_ret, $ret_t, none, [(0, _b0, a0, $t0, $n0), (1, _b1, a1, $t1, $n1), (2, _b2, a2, $t2, $n2)])
+    };
+    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, $mode:ident, $flags:expr, $has_ret:expr, $ret_t:ident, ($defaults:expr), [($t0:ident, $n0:literal), ($t1:ident, $n1:literal), ($t2:ident, $n2:literal)]) => {
+        $crate::__bind_method_trampolines!(@emit $lib, $class_sn, $Class, $name, $method, $mode, defaulted, $flags, $has_ret, $ret_t, ($defaults), [(0, _b0, a0, $t0, $n0), (1, _b1, a1, $t1, $n1), (2, _b2, a2, $t2, $n2)])
+    };
+    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, $mode:ident, $flags:expr, $has_ret:expr, $ret_t:ident, none, [($t0:ident, $n0:literal), ($t1:ident, $n1:literal), ($t2:ident, $n2:literal), ($t3:ident, $n3:literal)]) => {
+        $crate::__bind_method_trampolines!(@emit $lib, $class_sn, $Class, $name, $method, $mode, strict, $flags, $has_ret, $ret_t, none, [(0, _b0, a0, $t0, $n0), (1, _b1, a1, $t1, $n1), (2, _b2, a2, $t2, $n2), (3, _b3, a3, $t3, $n3)])
+    };
+    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, $mode:ident, $flags:expr, $has_ret:expr, $ret_t:ident, ($defaults:expr), [($t0:ident, $n0:literal), ($t1:ident, $n1:literal), ($t2:ident, $n2:literal), ($t3:ident, $n3:literal)]) => {
+        $crate::__bind_method_trampolines!(@emit $lib, $class_sn, $Class, $name, $method, $mode, defaulted, $flags, $has_ret, $ret_t, ($defaults), [(0, _b0, a0, $t0, $n0), (1, _b1, a1, $t1, $n1), (2, _b2, a2, $t2, $n2), (3, _b3, a3, $t3, $n3)])
+    };
+    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, $mode:ident, $flags:expr, $has_ret:expr, $ret_t:ident, none, [($t0:ident, $n0:literal), ($t1:ident, $n1:literal), ($t2:ident, $n2:literal), ($t3:ident, $n3:literal), ($t4:ident, $n4:literal)]) => {
+        $crate::__bind_method_trampolines!(@emit $lib, $class_sn, $Class, $name, $method, $mode, strict, $flags, $has_ret, $ret_t, none, [(0, _b0, a0, $t0, $n0), (1, _b1, a1, $t1, $n1), (2, _b2, a2, $t2, $n2), (3, _b3, a3, $t3, $n3), (4, _b4, a4, $t4, $n4)])
+    };
+    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, $mode:ident, $flags:expr, $has_ret:expr, $ret_t:ident, ($defaults:expr), [($t0:ident, $n0:literal), ($t1:ident, $n1:literal), ($t2:ident, $n2:literal), ($t3:ident, $n3:literal), ($t4:ident, $n4:literal)]) => {
+        $crate::__bind_method_trampolines!(@emit $lib, $class_sn, $Class, $name, $method, $mode, defaulted, $flags, $has_ret, $ret_t, ($defaults), [(0, _b0, a0, $t0, $n0), (1, _b1, a1, $t1, $n1), (2, _b2, a2, $t2, $n2), (3, _b3, a3, $t3, $n3), (4, _b4, a4, $t4, $n4)])
+    };
+}
+
+#[doc(hidden)]
+#[macro_export]
+macro_rules! __register_trampolines {
+    ($lib:expr, $class_sn:expr, $name:literal, $call:ident, $ptrcall:ident, $flags:expr, $has_ret:expr, $ret_t:ident, $args:expr, none) => {
+        $crate::godot_ffi::register_method_with_ptrcall(
+            $lib, $class_sn, $name, $call, $ptrcall, $flags,
+            $has_ret, $crate::__variant_type_id!($ret_t), None, $args
+        );
+    };
+    ($lib:expr, $class_sn:expr, $name:literal, $call:ident, $ptrcall:ident, $flags:expr, $has_ret:expr, $ret_t:ident, $args:expr, ($defaults:expr)) => {
+        $crate::godot_ffi::register_method_full_with_userdata_and_defaults(
+            $lib, $class_sn, $name, $call, Some($ptrcall), std::ptr::null_mut(), $flags,
+            $has_ret, $crate::__variant_type_id!($ret_t), None, $args, $defaults
+        );
+    };
+}
+
+#[macro_export]
 macro_rules! bind_rust_method {
-    // 0 args, void
     ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident) => {
-        {
-            unsafe extern "C" fn __call(
-                _method_userdata: *mut std::ffi::c_void,
-                instance: $crate::godot_ffi::GDExtensionClassInstancePtr,
-                _args: *const $crate::godot_ffi::GDExtensionConstVariantPtr,
-                _arg_count: $crate::godot_ffi::GDExtensionInt,
-                _ret: $crate::godot_ffi::GDExtensionVariantPtr,
-                error: *mut $crate::godot_ffi::GDExtensionCallError,
-            ) {
-                if !error.is_null() { (*error).error = $crate::godot_ffi::GDEXTENSION_CALL_OK; }
-                $crate::macros::with_instance_user_data::<$Class, _>(instance, |obj| {
-                    obj.$method();
-                });
-            }
-            $crate::godot_ffi::register_method(
-                $lib, $class_sn, $name, __call,
-                $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL,
-                false, $crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_NIL, None, &[]
-            );
-        }
+        $crate::__bind_method_trampolines!(
+            $lib, $class_sn, $Class, $name, $method, self_method,
+            $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL, false, void, none, []
+        )
     };
-
-    // 0 args, with return
     ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, -> $ret_t:ident) => {
-        {
-            unsafe extern "C" fn __call(
-                _method_userdata: *mut std::ffi::c_void,
-                instance: $crate::godot_ffi::GDExtensionClassInstancePtr,
-                _args: *const $crate::godot_ffi::GDExtensionConstVariantPtr,
-                _arg_count: $crate::godot_ffi::GDExtensionInt,
-                ret: $crate::godot_ffi::GDExtensionVariantPtr,
-                error: *mut $crate::godot_ffi::GDExtensionCallError,
-            ) {
-                if !error.is_null() { (*error).error = $crate::godot_ffi::GDEXTENSION_CALL_OK; }
-                if let Some(res) = $crate::macros::with_instance_user_data::<$Class, _>(instance, |obj| {
-                    obj.$method()
-                }) {
-                    if !ret.is_null() {
-                        $crate::__pack_return!($ret_t, ret, res);
-                    }
-                }
-            }
-            $crate::godot_ffi::register_method(
-                $lib, $class_sn, $name, __call,
-                $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL,
-                true, $crate::__variant_type_id!($ret_t), None, &[]
-            );
-        }
+        $crate::__bind_method_trampolines!(
+            $lib, $class_sn, $Class, $name, $method, self_method,
+            $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL, true, $ret_t, none, []
+        )
     };
-
-    // 1 arg, void
-    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, [ ($t0:ident, $n0:literal) ]) => {
-        {
-            unsafe extern "C" fn __call(
-                _method_userdata: *mut std::ffi::c_void,
-                instance: $crate::godot_ffi::GDExtensionClassInstancePtr,
-                args: *const $crate::godot_ffi::GDExtensionConstVariantPtr,
-                arg_count: $crate::godot_ffi::GDExtensionInt,
-                _ret: $crate::godot_ffi::GDExtensionVariantPtr,
-                error: *mut $crate::godot_ffi::GDExtensionCallError,
-            ) {
-                if !error.is_null() { (*error).error = $crate::godot_ffi::GDEXTENSION_CALL_OK; }
-                if args.is_null() || arg_count < 1 { return; }
-                let a0 = $crate::__unpack_arg!($t0, *args.add(0));
-                $crate::macros::with_instance_user_data::<$Class, _>(instance, |obj| {
-                    obj.$method(a0);
-                });
-            }
-            $crate::godot_ffi::register_method(
-                $lib, $class_sn, $name, __call,
-                $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL,
-                false, $crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_NIL, None,
-                &[ ($crate::__variant_type_id!($t0), $n0) ]
-            );
-        }
+    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, [ $( ($t:ident, $n:literal) ),* $(,)? ], defaults: $defaults:expr) => {
+        $crate::__bind_method_trampolines!(
+            $lib, $class_sn, $Class, $name, $method, self_method,
+            $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL, false, void, ($defaults), [ $( ($t, $n) ),* ]
+        )
     };
-
-    // 1 arg (Rust method takes host + a0), void, with defaults
-    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, [ ($t0:ident, $n0:literal) ], defaults: $defaults:expr) => {
-        {
-            unsafe extern "C" fn __call(
-                _method_userdata: *mut std::ffi::c_void,
-                instance: $crate::godot_ffi::GDExtensionClassInstancePtr,
-                args: *const $crate::godot_ffi::GDExtensionConstVariantPtr,
-                arg_count: $crate::godot_ffi::GDExtensionInt,
-                _ret: $crate::godot_ffi::GDExtensionVariantPtr,
-                error: *mut $crate::godot_ffi::GDExtensionCallError,
-            ) {
-                if !error.is_null() { (*error).error = $crate::godot_ffi::GDEXTENSION_CALL_OK; }
-                let a0 = if args.is_null() || arg_count < 1 { Default::default() } else { $crate::__unpack_arg!($t0, *args.add(0)) };
-                $crate::macros::with_instance_user_data_and_host::<$Class, _>(instance, |obj, host| {
-                    obj.$method(host, a0);
-                });
-            }
-            $crate::godot_ffi::register_method_full_with_userdata_and_defaults(
-                $lib, $class_sn, $name, __call, None, std::ptr::null_mut(),
-                $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL,
-                false, $crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_NIL, None,
-                &[ ($crate::__variant_type_id!($t0), $n0) ],
-                $defaults
-            );
-        }
+    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, -> $ret_t:ident, [ $( ($t:ident, $n:literal) ),* $(,)? ], defaults: $defaults:expr) => {
+        $crate::__bind_method_trampolines!(
+            $lib, $class_sn, $Class, $name, $method, self_method,
+            $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL, true, $ret_t, ($defaults), [ $( ($t, $n) ),* ]
+        )
     };
-
-    // 1 arg, with return
-    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, -> $ret_t:ident, [ ($t0:ident, $n0:literal) ]) => {
-        {
-            unsafe extern "C" fn __call(
-                _method_userdata: *mut std::ffi::c_void,
-                instance: $crate::godot_ffi::GDExtensionClassInstancePtr,
-                args: *const $crate::godot_ffi::GDExtensionConstVariantPtr,
-                arg_count: $crate::godot_ffi::GDExtensionInt,
-                ret: $crate::godot_ffi::GDExtensionVariantPtr,
-                error: *mut $crate::godot_ffi::GDExtensionCallError,
-            ) {
-                if !error.is_null() { (*error).error = $crate::godot_ffi::GDEXTENSION_CALL_OK; }
-                if args.is_null() || arg_count < 1 { return; }
-                let a0 = $crate::__unpack_arg!($t0, *args.add(0));
-                if let Some(res) = $crate::macros::with_instance_user_data::<$Class, _>(instance, |obj| {
-                    obj.$method(a0)
-                }) {
-                    if !ret.is_null() {
-                        $crate::__pack_return!($ret_t, ret, res);
-                    }
-                }
-            }
-            $crate::godot_ffi::register_method(
-                $lib, $class_sn, $name, __call,
-                $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL,
-                true, $crate::__variant_type_id!($ret_t), None,
-                &[ ($crate::__variant_type_id!($t0), $n0) ]
-            );
-        }
+    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, [ $( ($t:ident, $n:literal) ),* $(,)? ]) => {
+        $crate::__bind_method_trampolines!(
+            $lib, $class_sn, $Class, $name, $method, self_method,
+            $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL, false, void, none, [ $( ($t, $n) ),* ]
+        )
     };
-
-    // 2 args, void
-    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, [ ($t0:ident, $n0:literal), ($t1:ident, $n1:literal) ]) => {
-        {
-            unsafe extern "C" fn __call(
-                _method_userdata: *mut std::ffi::c_void,
-                instance: $crate::godot_ffi::GDExtensionClassInstancePtr,
-                args: *const $crate::godot_ffi::GDExtensionConstVariantPtr,
-                arg_count: $crate::godot_ffi::GDExtensionInt,
-                _ret: $crate::godot_ffi::GDExtensionVariantPtr,
-                error: *mut $crate::godot_ffi::GDExtensionCallError,
-            ) {
-                if !error.is_null() { (*error).error = $crate::godot_ffi::GDEXTENSION_CALL_OK; }
-                if args.is_null() || arg_count < 1 { return; }
-                let a0 = $crate::__unpack_arg!($t0, *args.add(0));
-                let a1 = if arg_count > 1 { $crate::__unpack_arg!($t1, *args.add(1)) } else { Default::default() };
-                $crate::macros::with_instance_user_data::<$Class, _>(instance, |obj| {
-                    obj.$method(a0, a1);
-                });
-            }
-            $crate::godot_ffi::register_method(
-                $lib, $class_sn, $name, __call,
-                $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL,
-                false, $crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_NIL, None,
-                &[ ($crate::__variant_type_id!($t0), $n0), ($crate::__variant_type_id!($t1), $n1) ]
-            );
-        }
-    };
-
-    // 2 args (Rust method takes host + a0 + a1), void, with defaults
-    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, [ ($t0:ident, $n0:literal), ($t1:ident, $n1:literal) ], defaults: $defaults:expr) => {
-        {
-            unsafe extern "C" fn __call(
-                _method_userdata: *mut std::ffi::c_void,
-                instance: $crate::godot_ffi::GDExtensionClassInstancePtr,
-                args: *const $crate::godot_ffi::GDExtensionConstVariantPtr,
-                arg_count: $crate::godot_ffi::GDExtensionInt,
-                _ret: $crate::godot_ffi::GDExtensionVariantPtr,
-                error: *mut $crate::godot_ffi::GDExtensionCallError,
-            ) {
-                if !error.is_null() { (*error).error = $crate::godot_ffi::GDEXTENSION_CALL_OK; }
-                let a0 = if args.is_null() || arg_count < 1 { Default::default() } else { $crate::__unpack_arg!($t0, *args.add(0)) };
-                let a1 = if args.is_null() || arg_count < 2 { Default::default() } else { $crate::__unpack_arg!($t1, *args.add(1)) };
-                $crate::macros::with_instance_user_data_and_host::<$Class, _>(instance, |obj, host| {
-                    obj.$method(host, a0, a1);
-                });
-            }
-            $crate::godot_ffi::register_method_full_with_userdata_and_defaults(
-                $lib, $class_sn, $name, __call, None, std::ptr::null_mut(),
-                $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL,
-                false, $crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_NIL, None,
-                &[ ($crate::__variant_type_id!($t0), $n0), ($crate::__variant_type_id!($t1), $n1) ],
-                $defaults
-            );
-        }
-    };
-
-    // 2 args, with return
-    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, -> $ret_t:ident, [ ($t0:ident, $n0:literal), ($t1:ident, $n1:literal) ]) => {
-        {
-            unsafe extern "C" fn __call(
-                _method_userdata: *mut std::ffi::c_void,
-                instance: $crate::godot_ffi::GDExtensionClassInstancePtr,
-                args: *const $crate::godot_ffi::GDExtensionConstVariantPtr,
-                arg_count: $crate::godot_ffi::GDExtensionInt,
-                ret: $crate::godot_ffi::GDExtensionVariantPtr,
-                error: *mut $crate::godot_ffi::GDExtensionCallError,
-            ) {
-                if !error.is_null() { (*error).error = $crate::godot_ffi::GDEXTENSION_CALL_OK; }
-                if args.is_null() || arg_count < 1 { return; }
-                let a0 = $crate::__unpack_arg!($t0, *args.add(0));
-                let a1 = if arg_count > 1 { $crate::__unpack_arg!($t1, *args.add(1)) } else { Default::default() };
-                if let Some(res) = $crate::macros::with_instance_user_data::<$Class, _>(instance, |obj| {
-                    obj.$method(a0, a1)
-                }) {
-                    if !ret.is_null() {
-                        $crate::__pack_return!($ret_t, ret, res);
-                    }
-                }
-            }
-            $crate::godot_ffi::register_method(
-                $lib, $class_sn, $name, __call,
-                $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL,
-                true, $crate::__variant_type_id!($ret_t), None,
-                &[ ($crate::__variant_type_id!($t0), $n0), ($crate::__variant_type_id!($t1), $n1) ]
-            );
-        }
-    };
-
-    // 3 args, void
-    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, [ ($t0:ident, $n0:literal), ($t1:ident, $n1:literal), ($t2:ident, $n2:literal) ]) => {
-        {
-            unsafe extern "C" fn __call(
-                _method_userdata: *mut std::ffi::c_void,
-                instance: $crate::godot_ffi::GDExtensionClassInstancePtr,
-                args: *const $crate::godot_ffi::GDExtensionConstVariantPtr,
-                arg_count: $crate::godot_ffi::GDExtensionInt,
-                _ret: $crate::godot_ffi::GDExtensionVariantPtr,
-                error: *mut $crate::godot_ffi::GDExtensionCallError,
-            ) {
-                if !error.is_null() { (*error).error = $crate::godot_ffi::GDEXTENSION_CALL_OK; }
-                if args.is_null() || arg_count < 1 { return; }
-                let a0 = $crate::__unpack_arg!($t0, *args.add(0));
-                let a1 = if arg_count > 1 { $crate::__unpack_arg!($t1, *args.add(1)) } else { Default::default() };
-                let a2 = if arg_count > 2 { $crate::__unpack_arg!($t2, *args.add(2)) } else { Default::default() };
-                $crate::macros::with_instance_user_data::<$Class, _>(instance, |obj| {
-                    obj.$method(a0, a1, a2);
-                });
-            }
-            $crate::godot_ffi::register_method(
-                $lib, $class_sn, $name, __call,
-                $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL,
-                false, $crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_NIL, None,
-                &[ ($crate::__variant_type_id!($t0), $n0), ($crate::__variant_type_id!($t1), $n1), ($crate::__variant_type_id!($t2), $n2) ]
-            );
-        }
-    };
-
-    // 3 args (Rust method takes host + a0 + a1 + a2), void, with defaults
-    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, [ ($t0:ident, $n0:literal), ($t1:ident, $n1:literal), ($t2:ident, $n2:literal) ], defaults: $defaults:expr) => {
-        {
-            unsafe extern "C" fn __call(
-                _method_userdata: *mut std::ffi::c_void,
-                instance: $crate::godot_ffi::GDExtensionClassInstancePtr,
-                args: *const $crate::godot_ffi::GDExtensionConstVariantPtr,
-                arg_count: $crate::godot_ffi::GDExtensionInt,
-                _ret: $crate::godot_ffi::GDExtensionVariantPtr,
-                error: *mut $crate::godot_ffi::GDExtensionCallError,
-            ) {
-                if !error.is_null() { (*error).error = $crate::godot_ffi::GDEXTENSION_CALL_OK; }
-                let a0 = if args.is_null() || arg_count < 1 { Default::default() } else { $crate::__unpack_arg!($t0, *args.add(0)) };
-                let a1 = if args.is_null() || arg_count < 2 { Default::default() } else { $crate::__unpack_arg!($t1, *args.add(1)) };
-                let a2 = if args.is_null() || arg_count < 3 { Default::default() } else { $crate::__unpack_arg!($t2, *args.add(2)) };
-                $crate::macros::with_instance_user_data_and_host::<$Class, _>(instance, |obj, host| {
-                    obj.$method(host, a0, a1, a2);
-                });
-            }
-            $crate::godot_ffi::register_method_full_with_userdata_and_defaults(
-                $lib, $class_sn, $name, __call, None, std::ptr::null_mut(),
-                $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL,
-                false, $crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_NIL, None,
-                &[ ($crate::__variant_type_id!($t0), $n0), ($crate::__variant_type_id!($t1), $n1), ($crate::__variant_type_id!($t2), $n2) ],
-                $defaults
-            );
-        }
-    };
-
-    // 3 args (Rust method takes host + a0 + a1 + a2), with return, with defaults
-    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, -> $ret_t:ident, [ ($t0:ident, $n0:literal), ($t1:ident, $n1:literal), ($t2:ident, $n2:literal) ], defaults: $defaults:expr) => {
-        {
-            unsafe extern "C" fn __call(
-                _method_userdata: *mut std::ffi::c_void,
-                instance: $crate::godot_ffi::GDExtensionClassInstancePtr,
-                args: *const $crate::godot_ffi::GDExtensionConstVariantPtr,
-                arg_count: $crate::godot_ffi::GDExtensionInt,
-                ret: $crate::godot_ffi::GDExtensionVariantPtr,
-                error: *mut $crate::godot_ffi::GDExtensionCallError,
-            ) {
-                if !error.is_null() { (*error).error = $crate::godot_ffi::GDEXTENSION_CALL_OK; }
-                let a0 = if args.is_null() || arg_count < 1 { Default::default() } else { $crate::__unpack_arg!($t0, *args.add(0)) };
-                let a1 = if args.is_null() || arg_count < 2 { Default::default() } else { $crate::__unpack_arg!($t1, *args.add(1)) };
-                let a2 = if args.is_null() || arg_count < 3 { Default::default() } else { $crate::__unpack_arg!($t2, *args.add(2)) };
-                if let Some(res) = $crate::macros::with_instance_user_data_and_host::<$Class, _>(instance, |obj, host| {
-                    obj.$method(host, a0, a1, a2)
-                }) {
-                    if !ret.is_null() {
-                        $crate::__pack_return!($ret_t, ret, res);
-                    }
-                }
-            }
-            $crate::godot_ffi::register_method_full_with_userdata_and_defaults(
-                $lib, $class_sn, $name, __call, None, std::ptr::null_mut(),
-                $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL,
-                true, $crate::__variant_type_id!($ret_t), None,
-                &[ ($crate::__variant_type_id!($t0), $n0), ($crate::__variant_type_id!($t1), $n1), ($crate::__variant_type_id!($t2), $n2) ],
-                $defaults
-            );
-        }
-    };
-
-    // 3 args, with return
-    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, -> $ret_t:ident, [ ($t0:ident, $n0:literal), ($t1:ident, $n1:literal), ($t2:ident, $n2:literal) ]) => {
-        {
-            unsafe extern "C" fn __call(
-                _method_userdata: *mut std::ffi::c_void,
-                instance: $crate::godot_ffi::GDExtensionClassInstancePtr,
-                args: *const $crate::godot_ffi::GDExtensionConstVariantPtr,
-                arg_count: $crate::godot_ffi::GDExtensionInt,
-                ret: $crate::godot_ffi::GDExtensionVariantPtr,
-                error: *mut $crate::godot_ffi::GDExtensionCallError,
-            ) {
-                if !error.is_null() { (*error).error = $crate::godot_ffi::GDEXTENSION_CALL_OK; }
-                if args.is_null() || arg_count < 1 { return; }
-                let a0 = $crate::__unpack_arg!($t0, *args.add(0));
-                let a1 = if arg_count > 1 { $crate::__unpack_arg!($t1, *args.add(1)) } else { Default::default() };
-                let a2 = if arg_count > 2 { $crate::__unpack_arg!($t2, *args.add(2)) } else { Default::default() };
-                if let Some(res) = $crate::macros::with_instance_user_data::<$Class, _>(instance, |obj| {
-                    obj.$method(a0, a1, a2)
-                }) {
-                    if !ret.is_null() {
-                        $crate::__pack_return!($ret_t, ret, res);
-                    }
-                }
-            }
-            $crate::godot_ffi::register_method(
-                $lib, $class_sn, $name, __call,
-                $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL,
-                true, $crate::__variant_type_id!($ret_t), None,
-                &[ ($crate::__variant_type_id!($t0), $n0), ($crate::__variant_type_id!($t1), $n1), ($crate::__variant_type_id!($t2), $n2) ]
-            );
-        }
-    };
-
-    // 4 args, void
-    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, [ ($t0:ident, $n0:literal), ($t1:ident, $n1:literal), ($t2:ident, $n2:literal), ($t3:ident, $n3:literal) ]) => {
-        {
-            unsafe extern "C" fn __call(
-                _method_userdata: *mut std::ffi::c_void,
-                instance: $crate::godot_ffi::GDExtensionClassInstancePtr,
-                args: *const $crate::godot_ffi::GDExtensionConstVariantPtr,
-                arg_count: $crate::godot_ffi::GDExtensionInt,
-                _ret: $crate::godot_ffi::GDExtensionVariantPtr,
-                error: *mut $crate::godot_ffi::GDExtensionCallError,
-            ) {
-                if !error.is_null() { (*error).error = $crate::godot_ffi::GDEXTENSION_CALL_OK; }
-                if args.is_null() || arg_count < 1 { return; }
-                let a0 = $crate::__unpack_arg!($t0, *args.add(0));
-                let a1 = if arg_count > 1 { $crate::__unpack_arg!($t1, *args.add(1)) } else { Default::default() };
-                let a2 = if arg_count > 2 { $crate::__unpack_arg!($t2, *args.add(2)) } else { Default::default() };
-                let a3 = if arg_count > 3 { $crate::__unpack_arg!($t3, *args.add(3)) } else { Default::default() };
-                $crate::macros::with_instance_user_data::<$Class, _>(instance, |obj| {
-                    obj.$method(a0, a1, a2, a3);
-                });
-            }
-            $crate::godot_ffi::register_method(
-                $lib, $class_sn, $name, __call,
-                $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL,
-                false, $crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_NIL, None,
-                &[ ($crate::__variant_type_id!($t0), $n0), ($crate::__variant_type_id!($t1), $n1), ($crate::__variant_type_id!($t2), $n2), ($crate::__variant_type_id!($t3), $n3) ]
-            );
-        }
-    };
-
-    // 4 args (Rust method takes host + a0 + a1 + a2 + a3), void, with defaults
-    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, [ ($t0:ident, $n0:literal), ($t1:ident, $n1:literal), ($t2:ident, $n2:literal), ($t3:ident, $n3:literal) ], defaults: $defaults:expr) => {
-        {
-            unsafe extern "C" fn __call(
-                _method_userdata: *mut std::ffi::c_void,
-                instance: $crate::godot_ffi::GDExtensionClassInstancePtr,
-                args: *const $crate::godot_ffi::GDExtensionConstVariantPtr,
-                arg_count: $crate::godot_ffi::GDExtensionInt,
-                _ret: $crate::godot_ffi::GDExtensionVariantPtr,
-                error: *mut $crate::godot_ffi::GDExtensionCallError,
-            ) {
-                if !error.is_null() { (*error).error = $crate::godot_ffi::GDEXTENSION_CALL_OK; }
-                let a0 = if args.is_null() || arg_count < 1 { Default::default() } else { $crate::__unpack_arg!($t0, *args.add(0)) };
-                let a1 = if args.is_null() || arg_count < 2 { Default::default() } else { $crate::__unpack_arg!($t1, *args.add(1)) };
-                let a2 = if args.is_null() || arg_count < 3 { Default::default() } else { $crate::__unpack_arg!($t2, *args.add(2)) };
-                let a3 = if args.is_null() || arg_count < 4 { Default::default() } else { $crate::__unpack_arg!($t3, *args.add(3)) };
-                $crate::macros::with_instance_user_data_and_host::<$Class, _>(instance, |obj, host| {
-                    obj.$method(host, a0, a1, a2, a3);
-                });
-            }
-            $crate::godot_ffi::register_method_full_with_userdata_and_defaults(
-                $lib, $class_sn, $name, __call, None, std::ptr::null_mut(),
-                $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL,
-                false, $crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_NIL, None,
-                &[ ($crate::__variant_type_id!($t0), $n0), ($crate::__variant_type_id!($t1), $n1), ($crate::__variant_type_id!($t2), $n2), ($crate::__variant_type_id!($t3), $n3) ],
-                $defaults
-            );
-        }
-    };
-
-    // 4 args, with return
-    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, -> $ret_t:ident, [ ($t0:ident, $n0:literal), ($t1:ident, $n1:literal), ($t2:ident, $n2:literal), ($t3:ident, $n3:literal) ]) => {
-        {
-            unsafe extern "C" fn __call(
-                _method_userdata: *mut std::ffi::c_void,
-                instance: $crate::godot_ffi::GDExtensionClassInstancePtr,
-                args: *const $crate::godot_ffi::GDExtensionConstVariantPtr,
-                arg_count: $crate::godot_ffi::GDExtensionInt,
-                ret: $crate::godot_ffi::GDExtensionVariantPtr,
-                error: *mut $crate::godot_ffi::GDExtensionCallError,
-            ) {
-                if !error.is_null() { (*error).error = $crate::godot_ffi::GDEXTENSION_CALL_OK; }
-                if args.is_null() || arg_count < 1 { return; }
-                let a0 = $crate::__unpack_arg!($t0, *args.add(0));
-                let a1 = if arg_count > 1 { $crate::__unpack_arg!($t1, *args.add(1)) } else { Default::default() };
-                let a2 = if arg_count > 2 { $crate::__unpack_arg!($t2, *args.add(2)) } else { Default::default() };
-                let a3 = if arg_count > 3 { $crate::__unpack_arg!($t3, *args.add(3)) } else { Default::default() };
-                if let Some(res) = $crate::macros::with_instance_user_data::<$Class, _>(instance, |obj| {
-                    obj.$method(a0, a1, a2, a3)
-                }) {
-                    if !ret.is_null() {
-                        $crate::__pack_return!($ret_t, ret, res);
-                    }
-                }
-            }
-            $crate::godot_ffi::register_method(
-                $lib, $class_sn, $name, __call,
-                $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL,
-                true, $crate::__variant_type_id!($ret_t), None,
-                &[ ($crate::__variant_type_id!($t0), $n0), ($crate::__variant_type_id!($t1), $n1), ($crate::__variant_type_id!($t2), $n2), ($crate::__variant_type_id!($t3), $n3) ]
-            );
-        }
-    };
-
-    // 5 args, void
-    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, [ ($t0:ident, $n0:literal), ($t1:ident, $n1:literal), ($t2:ident, $n2:literal), ($t3:ident, $n3:literal), ($t4:ident, $n4:literal) ]) => {
-        {
-            unsafe extern "C" fn __call(
-                _method_userdata: *mut std::ffi::c_void,
-                instance: $crate::godot_ffi::GDExtensionClassInstancePtr,
-                args: *const $crate::godot_ffi::GDExtensionConstVariantPtr,
-                arg_count: $crate::godot_ffi::GDExtensionInt,
-                _ret: $crate::godot_ffi::GDExtensionVariantPtr,
-                error: *mut $crate::godot_ffi::GDExtensionCallError,
-            ) {
-                if !error.is_null() { (*error).error = $crate::godot_ffi::GDEXTENSION_CALL_OK; }
-                if args.is_null() || arg_count < 1 { return; }
-                let a0 = $crate::__unpack_arg!($t0, *args.add(0));
-                let a1 = if arg_count > 1 { $crate::__unpack_arg!($t1, *args.add(1)) } else { Default::default() };
-                let a2 = if arg_count > 2 { $crate::__unpack_arg!($t2, *args.add(2)) } else { Default::default() };
-                let a3 = if arg_count > 3 { $crate::__unpack_arg!($t3, *args.add(3)) } else { Default::default() };
-                let a4 = if arg_count > 4 { $crate::__unpack_arg!($t4, *args.add(4)) } else { Default::default() };
-                $crate::macros::with_instance_user_data::<$Class, _>(instance, |obj| {
-                    obj.$method(a0, a1, a2, a3, a4);
-                });
-            }
-            $crate::godot_ffi::register_method(
-                $lib, $class_sn, $name, __call,
-                $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL,
-                false, $crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_NIL, None,
-                &[ ($crate::__variant_type_id!($t0), $n0), ($crate::__variant_type_id!($t1), $n1), ($crate::__variant_type_id!($t2), $n2), ($crate::__variant_type_id!($t3), $n3), ($crate::__variant_type_id!($t4), $n4) ]
-            );
-        }
-    };
-
-    // 5 args (Rust method takes host + a0 + a1 + a2 + a3 + a4), void, with defaults
-    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, [ ($t0:ident, $n0:literal), ($t1:ident, $n1:literal), ($t2:ident, $n2:literal), ($t3:ident, $n3:literal), ($t4:ident, $n4:literal) ], defaults: $defaults:expr) => {
-        {
-            unsafe extern "C" fn __call(
-                _method_userdata: *mut std::ffi::c_void,
-                instance: $crate::godot_ffi::GDExtensionClassInstancePtr,
-                args: *const $crate::godot_ffi::GDExtensionConstVariantPtr,
-                arg_count: $crate::godot_ffi::GDExtensionInt,
-                _ret: $crate::godot_ffi::GDExtensionVariantPtr,
-                error: *mut $crate::godot_ffi::GDExtensionCallError,
-            ) {
-                if !error.is_null() { (*error).error = $crate::godot_ffi::GDEXTENSION_CALL_OK; }
-                let a0 = if args.is_null() || arg_count < 1 { Default::default() } else { $crate::__unpack_arg!($t0, *args.add(0)) };
-                let a1 = if args.is_null() || arg_count < 2 { Default::default() } else { $crate::__unpack_arg!($t1, *args.add(1)) };
-                let a2 = if args.is_null() || arg_count < 3 { Default::default() } else { $crate::__unpack_arg!($t2, *args.add(2)) };
-                let a3 = if args.is_null() || arg_count < 4 { Default::default() } else { $crate::__unpack_arg!($t3, *args.add(3)) };
-                let a4 = if args.is_null() || arg_count < 5 { Default::default() } else { $crate::__unpack_arg!($t4, *args.add(4)) };
-                $crate::macros::with_instance_user_data_and_host::<$Class, _>(instance, |obj, host| {
-                    obj.$method(host, a0, a1, a2, a3, a4);
-                });
-            }
-            $crate::godot_ffi::register_method_full_with_userdata_and_defaults(
-                $lib, $class_sn, $name, __call, None, std::ptr::null_mut(),
-                $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL,
-                false, $crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_NIL, None,
-                &[ ($crate::__variant_type_id!($t0), $n0), ($crate::__variant_type_id!($t1), $n1), ($crate::__variant_type_id!($t2), $n2), ($crate::__variant_type_id!($t3), $n3), ($crate::__variant_type_id!($t4), $n4) ],
-                $defaults
-            );
-        }
+    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, -> $ret_t:ident, [ $( ($t:ident, $n:literal) ),* $(,)? ]) => {
+        $crate::__bind_method_trampolines!(
+            $lib, $class_sn, $Class, $name, $method, self_method,
+            $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL, true, $ret_t, none, [ $( ($t, $n) ),* ]
+        )
     };
 }
 
 #[macro_export]
 macro_rules! bind_rust_method_host {
-    // 0 args (Rust method takes host), void
     ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident) => {
-        {
-            unsafe extern "C" fn __call(
-                _method_userdata: *mut std::ffi::c_void,
-                instance: $crate::godot_ffi::GDExtensionClassInstancePtr,
-                _args: *const $crate::godot_ffi::GDExtensionConstVariantPtr,
-                _arg_count: $crate::godot_ffi::GDExtensionInt,
-                _ret: $crate::godot_ffi::GDExtensionVariantPtr,
-                error: *mut $crate::godot_ffi::GDExtensionCallError,
-            ) {
-                if !error.is_null() { (*error).error = $crate::godot_ffi::GDEXTENSION_CALL_OK; }
-                $crate::macros::with_instance_user_data_and_host::<$Class, _>(instance, |obj, host| {
-                    obj.$method(host);
-                });
-            }
-            $crate::godot_ffi::register_method(
-                $lib, $class_sn, $name, __call,
-                $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL,
-                false, $crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_NIL, None, &[]
-            );
-        }
+        $crate::__bind_method_trampolines!(
+            $lib, $class_sn, $Class, $name, $method, host_method,
+            $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL, false, void, none, []
+        )
     };
-
-    // 0 args (Rust method takes host), with return
     ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, -> $ret_t:ident) => {
-        {
-            unsafe extern "C" fn __call(
-                _method_userdata: *mut std::ffi::c_void,
-                instance: $crate::godot_ffi::GDExtensionClassInstancePtr,
-                _args: *const $crate::godot_ffi::GDExtensionConstVariantPtr,
-                _arg_count: $crate::godot_ffi::GDExtensionInt,
-                ret: $crate::godot_ffi::GDExtensionVariantPtr,
-                error: *mut $crate::godot_ffi::GDExtensionCallError,
-            ) {
-                if !error.is_null() { (*error).error = $crate::godot_ffi::GDEXTENSION_CALL_OK; }
-                if let Some(res) = $crate::macros::with_instance_user_data_and_host::<$Class, _>(instance, |obj, host| {
-                    obj.$method(host)
-                }) {
-                    if !ret.is_null() {
-                        $crate::__pack_return!($ret_t, ret, res);
-                    }
-                }
-            }
-            $crate::godot_ffi::register_method(
-                $lib, $class_sn, $name, __call,
-                $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL,
-                true, $crate::__variant_type_id!($ret_t), None, &[]
-            );
-        }
+        $crate::__bind_method_trampolines!(
+            $lib, $class_sn, $Class, $name, $method, host_method,
+            $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL, true, $ret_t, none, []
+        )
     };
-
-    // 1 arg (Rust method takes host + a0), void
-    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, [ ($t0:ident, $n0:literal) ]) => {
-        {
-            unsafe extern "C" fn __call(
-                _method_userdata: *mut std::ffi::c_void,
-                instance: $crate::godot_ffi::GDExtensionClassInstancePtr,
-                args: *const $crate::godot_ffi::GDExtensionConstVariantPtr,
-                arg_count: $crate::godot_ffi::GDExtensionInt,
-                _ret: $crate::godot_ffi::GDExtensionVariantPtr,
-                error: *mut $crate::godot_ffi::GDExtensionCallError,
-            ) {
-                if !error.is_null() { (*error).error = $crate::godot_ffi::GDEXTENSION_CALL_OK; }
-                if args.is_null() || arg_count < 1 { return; }
-                let a0 = $crate::__unpack_arg!($t0, *args.add(0));
-                $crate::macros::with_instance_user_data_and_host::<$Class, _>(instance, |obj, host| {
-                    obj.$method(host, a0);
-                });
-            }
-            $crate::godot_ffi::register_method(
-                $lib, $class_sn, $name, __call,
-                $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL,
-                false, $crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_NIL, None,
-                &[ ($crate::__variant_type_id!($t0), $n0) ]
-            );
-        }
+    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, [ $( ($t:ident, $n:literal) ),* $(,)? ], defaults: $defaults:expr) => {
+        $crate::__bind_method_trampolines!(
+            $lib, $class_sn, $Class, $name, $method, host_method,
+            $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL, false, void, ($defaults), [ $( ($t, $n) ),* ]
+        )
     };
-
-    // 1 arg (Rust method takes host + a0), void, with defaults
-    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, [ ($t0:ident, $n0:literal) ], defaults: $defaults:expr) => {
-        {
-            unsafe extern "C" fn __call(
-                _method_userdata: *mut std::ffi::c_void,
-                instance: $crate::godot_ffi::GDExtensionClassInstancePtr,
-                args: *const $crate::godot_ffi::GDExtensionConstVariantPtr,
-                arg_count: $crate::godot_ffi::GDExtensionInt,
-                _ret: $crate::godot_ffi::GDExtensionVariantPtr,
-                error: *mut $crate::godot_ffi::GDExtensionCallError,
-            ) {
-                if !error.is_null() { (*error).error = $crate::godot_ffi::GDEXTENSION_CALL_OK; }
-                let a0 = if args.is_null() || arg_count < 1 { Default::default() } else { $crate::__unpack_arg!($t0, *args.add(0)) };
-                $crate::macros::with_instance_user_data_and_host::<$Class, _>(instance, |obj, host| {
-                    obj.$method(host, a0);
-                });
-            }
-            $crate::godot_ffi::register_method_full_with_userdata_and_defaults(
-                $lib, $class_sn, $name, __call, None, std::ptr::null_mut(),
-                $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL,
-                false, $crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_NIL, None,
-                &[ ($crate::__variant_type_id!($t0), $n0) ],
-                $defaults
-            );
-        }
+    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, -> $ret_t:ident, [ $( ($t:ident, $n:literal) ),* $(,)? ], defaults: $defaults:expr) => {
+        $crate::__bind_method_trampolines!(
+            $lib, $class_sn, $Class, $name, $method, host_method,
+            $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL, true, $ret_t, ($defaults), [ $( ($t, $n) ),* ]
+        )
     };
-
-    // 1 arg (Rust method takes host + a0), with return, with defaults
-    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, -> $ret_t:ident, [ ($t0:ident, $n0:literal) ], defaults: $defaults:expr) => {
-        {
-            unsafe extern "C" fn __call(
-                _method_userdata: *mut std::ffi::c_void,
-                instance: $crate::godot_ffi::GDExtensionClassInstancePtr,
-                args: *const $crate::godot_ffi::GDExtensionConstVariantPtr,
-                arg_count: $crate::godot_ffi::GDExtensionInt,
-                ret: $crate::godot_ffi::GDExtensionVariantPtr,
-                error: *mut $crate::godot_ffi::GDExtensionCallError,
-            ) {
-                if !error.is_null() { (*error).error = $crate::godot_ffi::GDEXTENSION_CALL_OK; }
-                let a0 = if args.is_null() || arg_count < 1 { Default::default() } else { $crate::__unpack_arg!($t0, *args.add(0)) };
-                if let Some(res) = $crate::macros::with_instance_user_data_and_host::<$Class, _>(instance, |obj, host| {
-                    obj.$method(host, a0)
-                }) {
-                    if !ret.is_null() {
-                        $crate::__pack_return!($ret_t, ret, res);
-                    }
-                }
-            }
-            $crate::godot_ffi::register_method_full_with_userdata_and_defaults(
-                $lib, $class_sn, $name, __call, None, std::ptr::null_mut(),
-                $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL,
-                true, $crate::__variant_type_id!($ret_t), None,
-                &[ ($crate::__variant_type_id!($t0), $n0) ],
-                $defaults
-            );
-        }
+    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, [ $( ($t:ident, $n:literal) ),* $(,)? ]) => {
+        $crate::__bind_method_trampolines!(
+            $lib, $class_sn, $Class, $name, $method, host_method,
+            $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL, false, void, none, [ $( ($t, $n) ),* ]
+        )
     };
-
-    // 1 arg (Rust method takes host + a0), with return
-    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, -> $ret_t:ident, [ ($t0:ident, $n0:literal) ]) => {
-        {
-            unsafe extern "C" fn __call(
-                _method_userdata: *mut std::ffi::c_void,
-                instance: $crate::godot_ffi::GDExtensionClassInstancePtr,
-                args: *const $crate::godot_ffi::GDExtensionConstVariantPtr,
-                arg_count: $crate::godot_ffi::GDExtensionInt,
-                ret: $crate::godot_ffi::GDExtensionVariantPtr,
-                error: *mut $crate::godot_ffi::GDExtensionCallError,
-            ) {
-                if !error.is_null() { (*error).error = $crate::godot_ffi::GDEXTENSION_CALL_OK; }
-                if args.is_null() || arg_count < 1 { return; }
-                let a0 = $crate::__unpack_arg!($t0, *args.add(0));
-                if let Some(res) = $crate::macros::with_instance_user_data_and_host::<$Class, _>(instance, |obj, host| {
-                    obj.$method(host, a0)
-                }) {
-                    if !ret.is_null() {
-                        $crate::__pack_return!($ret_t, ret, res);
-                    }
-                }
-            }
-            $crate::godot_ffi::register_method(
-                $lib, $class_sn, $name, __call,
-                $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL,
-                true, $crate::__variant_type_id!($ret_t), None,
-                &[ ($crate::__variant_type_id!($t0), $n0) ]
-            );
-        }
-    };
-
-    // 2 args (Rust method takes host + a0 + a1), void
-    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, [ ($t0:ident, $n0:literal), ($t1:ident, $n1:literal) ]) => {
-        {
-            unsafe extern "C" fn __call(
-                _method_userdata: *mut std::ffi::c_void,
-                instance: $crate::godot_ffi::GDExtensionClassInstancePtr,
-                args: *const $crate::godot_ffi::GDExtensionConstVariantPtr,
-                arg_count: $crate::godot_ffi::GDExtensionInt,
-                _ret: $crate::godot_ffi::GDExtensionVariantPtr,
-                error: *mut $crate::godot_ffi::GDExtensionCallError,
-            ) {
-                if !error.is_null() { (*error).error = $crate::godot_ffi::GDEXTENSION_CALL_OK; }
-                if args.is_null() || arg_count < 1 { return; }
-                let a0 = $crate::__unpack_arg!($t0, *args.add(0));
-                let a1 = if arg_count > 1 { $crate::__unpack_arg!($t1, *args.add(1)) } else { Default::default() };
-                $crate::macros::with_instance_user_data_and_host::<$Class, _>(instance, |obj, host| {
-                    obj.$method(host, a0, a1);
-                });
-            }
-            $crate::godot_ffi::register_method(
-                $lib, $class_sn, $name, __call,
-                $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL,
-                false, $crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_NIL, None,
-                &[ ($crate::__variant_type_id!($t0), $n0), ($crate::__variant_type_id!($t1), $n1) ]
-            );
-        }
-    };
-
-    // 2 args (Rust method takes host + a0 + a1), void, with defaults
-    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, [ ($t0:ident, $n0:literal), ($t1:ident, $n1:literal) ], defaults: $defaults:expr) => {
-        {
-            unsafe extern "C" fn __call(
-                _method_userdata: *mut std::ffi::c_void,
-                instance: $crate::godot_ffi::GDExtensionClassInstancePtr,
-                args: *const $crate::godot_ffi::GDExtensionConstVariantPtr,
-                arg_count: $crate::godot_ffi::GDExtensionInt,
-                _ret: $crate::godot_ffi::GDExtensionVariantPtr,
-                error: *mut $crate::godot_ffi::GDExtensionCallError,
-            ) {
-                if !error.is_null() { (*error).error = $crate::godot_ffi::GDEXTENSION_CALL_OK; }
-                let a0 = if args.is_null() || arg_count < 1 { Default::default() } else { $crate::__unpack_arg!($t0, *args.add(0)) };
-                let a1 = if args.is_null() || arg_count < 2 { Default::default() } else { $crate::__unpack_arg!($t1, *args.add(1)) };
-                $crate::macros::with_instance_user_data_and_host::<$Class, _>(instance, |obj, host| {
-                    obj.$method(host, a0, a1);
-                });
-            }
-            $crate::godot_ffi::register_method_full_with_userdata_and_defaults(
-                $lib, $class_sn, $name, __call, None, std::ptr::null_mut(),
-                $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL,
-                false, $crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_NIL, None,
-                &[ ($crate::__variant_type_id!($t0), $n0), ($crate::__variant_type_id!($t1), $n1) ],
-                $defaults
-            );
-        }
-    };
-
-    // 2 args (Rust method takes host + a0 + a1), with return, with defaults
-    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, -> $ret_t:ident, [ ($t0:ident, $n0:literal), ($t1:ident, $n1:literal) ], defaults: $defaults:expr) => {
-        {
-            unsafe extern "C" fn __call(
-                _method_userdata: *mut std::ffi::c_void,
-                instance: $crate::godot_ffi::GDExtensionClassInstancePtr,
-                args: *const $crate::godot_ffi::GDExtensionConstVariantPtr,
-                arg_count: $crate::godot_ffi::GDExtensionInt,
-                ret: $crate::godot_ffi::GDExtensionVariantPtr,
-                error: *mut $crate::godot_ffi::GDExtensionCallError,
-            ) {
-                if !error.is_null() { (*error).error = $crate::godot_ffi::GDEXTENSION_CALL_OK; }
-                let a0 = if args.is_null() || arg_count < 1 { Default::default() } else { $crate::__unpack_arg!($t0, *args.add(0)) };
-                let a1 = if args.is_null() || arg_count < 2 { Default::default() } else { $crate::__unpack_arg!($t1, *args.add(1)) };
-                if let Some(res) = $crate::macros::with_instance_user_data_and_host::<$Class, _>(instance, |obj, host| {
-                    obj.$method(host, a0, a1)
-                }) {
-                    if !ret.is_null() {
-                        $crate::__pack_return!($ret_t, ret, res);
-                    }
-                }
-            }
-            $crate::godot_ffi::register_method_full_with_userdata_and_defaults(
-                $lib, $class_sn, $name, __call, None, std::ptr::null_mut(),
-                $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL,
-                true, $crate::__variant_type_id!($ret_t), None,
-                &[ ($crate::__variant_type_id!($t0), $n0), ($crate::__variant_type_id!($t1), $n1) ],
-                $defaults
-            );
-        }
-    };
-
-    // 4 args (Rust method takes host + a0 + a1 + a2 + a3), with return, with defaults
-    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, -> $ret_t:ident, [ ($t0:ident, $n0:literal), ($t1:ident, $n1:literal), ($t2:ident, $n2:literal), ($t3:ident, $n3:literal) ], defaults: $defaults:expr) => {
-        {
-            unsafe extern "C" fn __call(
-                _method_userdata: *mut std::ffi::c_void,
-                instance: $crate::godot_ffi::GDExtensionClassInstancePtr,
-                args: *const $crate::godot_ffi::GDExtensionConstVariantPtr,
-                arg_count: $crate::godot_ffi::GDExtensionInt,
-                ret: $crate::godot_ffi::GDExtensionVariantPtr,
-                error: *mut $crate::godot_ffi::GDExtensionCallError,
-            ) {
-                if !error.is_null() { (*error).error = $crate::godot_ffi::GDEXTENSION_CALL_OK; }
-                let a0 = if args.is_null() || arg_count < 1 { Default::default() } else { $crate::__unpack_arg!($t0, *args.add(0)) };
-                let a1 = if args.is_null() || arg_count < 2 { Default::default() } else { $crate::__unpack_arg!($t1, *args.add(1)) };
-                let a2 = if args.is_null() || arg_count < 3 { Default::default() } else { $crate::__unpack_arg!($t2, *args.add(2)) };
-                let a3 = if args.is_null() || arg_count < 4 { Default::default() } else { $crate::__unpack_arg!($t3, *args.add(3)) };
-                if let Some(res) = $crate::macros::with_instance_user_data_and_host::<$Class, _>(instance, |obj, host| {
-                    obj.$method(host, a0, a1, a2, a3)
-                }) {
-                    if !ret.is_null() {
-                        $crate::__pack_return!($ret_t, ret, res);
-                    }
-                }
-            }
-            $crate::godot_ffi::register_method_full_with_userdata_and_defaults(
-                $lib, $class_sn, $name, __call, None, std::ptr::null_mut(),
-                $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL,
-                true, $crate::__variant_type_id!($ret_t), None,
-                &[ ($crate::__variant_type_id!($t0), $n0), ($crate::__variant_type_id!($t1), $n1), ($crate::__variant_type_id!($t2), $n2), ($crate::__variant_type_id!($t3), $n3) ],
-                $defaults
-            );
-        }
-    };
-    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, -> $ret_t:ident, [ ($t0:ident, $n0:literal), ($t1:ident, $n1:literal) ]) => {
-        {
-            unsafe extern "C" fn __call(
-                _method_userdata: *mut std::ffi::c_void,
-                instance: $crate::godot_ffi::GDExtensionClassInstancePtr,
-                args: *const $crate::godot_ffi::GDExtensionConstVariantPtr,
-                arg_count: $crate::godot_ffi::GDExtensionInt,
-                ret: $crate::godot_ffi::GDExtensionVariantPtr,
-                error: *mut $crate::godot_ffi::GDExtensionCallError,
-            ) {
-                if !error.is_null() { (*error).error = $crate::godot_ffi::GDEXTENSION_CALL_OK; }
-                if args.is_null() || arg_count < 1 { return; }
-                let a0 = $crate::__unpack_arg!($t0, *args.add(0));
-                let a1 = if arg_count > 1 { $crate::__unpack_arg!($t1, *args.add(1)) } else { Default::default() };
-                if let Some(res) = $crate::macros::with_instance_user_data_and_host::<$Class, _>(instance, |obj, host| {
-                    obj.$method(host, a0, a1)
-                }) {
-                    if !ret.is_null() {
-                        $crate::__pack_return!($ret_t, ret, res);
-                    }
-                }
-            }
-            $crate::godot_ffi::register_method(
-                $lib, $class_sn, $name, __call,
-                $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL,
-                true, $crate::__variant_type_id!($ret_t), None,
-                &[ ($crate::__variant_type_id!($t0), $n0), ($crate::__variant_type_id!($t1), $n1) ]
-            );
-        }
-    };
-
-    // 3 args (Rust method takes host + a0 + a1 + a2), void
-    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, [ ($t0:ident, $n0:literal), ($t1:ident, $n1:literal), ($t2:ident, $n2:literal) ]) => {
-        {
-            unsafe extern "C" fn __call(
-                _method_userdata: *mut std::ffi::c_void,
-                instance: $crate::godot_ffi::GDExtensionClassInstancePtr,
-                args: *const $crate::godot_ffi::GDExtensionConstVariantPtr,
-                arg_count: $crate::godot_ffi::GDExtensionInt,
-                _ret: $crate::godot_ffi::GDExtensionVariantPtr,
-                error: *mut $crate::godot_ffi::GDExtensionCallError,
-            ) {
-                if !error.is_null() { (*error).error = $crate::godot_ffi::GDEXTENSION_CALL_OK; }
-                if args.is_null() || arg_count < 1 { return; }
-                let a0 = $crate::__unpack_arg!($t0, *args.add(0));
-                let a1 = if arg_count > 1 { $crate::__unpack_arg!($t1, *args.add(1)) } else { Default::default() };
-                let a2 = if arg_count > 2 { $crate::__unpack_arg!($t2, *args.add(2)) } else { Default::default() };
-                $crate::macros::with_instance_user_data_and_host::<$Class, _>(instance, |obj, host| {
-                    obj.$method(host, a0, a1, a2);
-                });
-            }
-            $crate::godot_ffi::register_method(
-                $lib, $class_sn, $name, __call,
-                $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL,
-                false, $crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_NIL, None,
-                &[ ($crate::__variant_type_id!($t0), $n0), ($crate::__variant_type_id!($t1), $n1), ($crate::__variant_type_id!($t2), $n2) ]
-            );
-        }
-    };
-
-    // 3 args (Rust method takes host + a0 + a1 + a2), void, with defaults
-    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, [ ($t0:ident, $n0:literal), ($t1:ident, $n1:literal), ($t2:ident, $n2:literal) ], defaults: $defaults:expr) => {
-        {
-            unsafe extern "C" fn __call(
-                _method_userdata: *mut std::ffi::c_void,
-                instance: $crate::godot_ffi::GDExtensionClassInstancePtr,
-                args: *const $crate::godot_ffi::GDExtensionConstVariantPtr,
-                arg_count: $crate::godot_ffi::GDExtensionInt,
-                _ret: $crate::godot_ffi::GDExtensionVariantPtr,
-                error: *mut $crate::godot_ffi::GDExtensionCallError,
-            ) {
-                if !error.is_null() { (*error).error = $crate::godot_ffi::GDEXTENSION_CALL_OK; }
-                let a0 = if args.is_null() || arg_count < 1 { Default::default() } else { $crate::__unpack_arg!($t0, *args.add(0)) };
-                let a1 = if args.is_null() || arg_count < 2 { Default::default() } else { $crate::__unpack_arg!($t1, *args.add(1)) };
-                let a2 = if args.is_null() || arg_count < 3 { Default::default() } else { $crate::__unpack_arg!($t2, *args.add(2)) };
-                $crate::macros::with_instance_user_data_and_host::<$Class, _>(instance, |obj, host| {
-                    obj.$method(host, a0, a1, a2);
-                });
-            }
-            $crate::godot_ffi::register_method_full_with_userdata_and_defaults(
-                $lib, $class_sn, $name, __call, None, std::ptr::null_mut(),
-                $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL,
-                false, $crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_NIL, None,
-                &[ ($crate::__variant_type_id!($t0), $n0), ($crate::__variant_type_id!($t1), $n1), ($crate::__variant_type_id!($t2), $n2) ],
-                $defaults
-            );
-        }
-    };
-
-    // 3 args (Rust method takes host + a0 + a1 + a2), with return, with defaults
-    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, -> $ret_t:ident, [ ($t0:ident, $n0:literal), ($t1:ident, $n1:literal), ($t2:ident, $n2:literal) ], defaults: $defaults:expr) => {
-        {
-            unsafe extern "C" fn __call(
-                _method_userdata: *mut std::ffi::c_void,
-                instance: $crate::godot_ffi::GDExtensionClassInstancePtr,
-                args: *const $crate::godot_ffi::GDExtensionConstVariantPtr,
-                arg_count: $crate::godot_ffi::GDExtensionInt,
-                ret: $crate::godot_ffi::GDExtensionVariantPtr,
-                error: *mut $crate::godot_ffi::GDExtensionCallError,
-            ) {
-                if !error.is_null() { (*error).error = $crate::godot_ffi::GDEXTENSION_CALL_OK; }
-                let a0 = if args.is_null() || arg_count < 1 { Default::default() } else { $crate::__unpack_arg!($t0, *args.add(0)) };
-                let a1 = if args.is_null() || arg_count < 2 { Default::default() } else { $crate::__unpack_arg!($t1, *args.add(1)) };
-                let a2 = if args.is_null() || arg_count < 3 { Default::default() } else { $crate::__unpack_arg!($t2, *args.add(2)) };
-                if let Some(res) = $crate::macros::with_instance_user_data_and_host::<$Class, _>(instance, |obj, host| {
-                    obj.$method(host, a0, a1, a2)
-                }) {
-                    if !ret.is_null() {
-                        $crate::__pack_return!($ret_t, ret, res);
-                    }
-                }
-            }
-            $crate::godot_ffi::register_method_full_with_userdata_and_defaults(
-                $lib, $class_sn, $name, __call, None, std::ptr::null_mut(),
-                $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL,
-                true, $crate::__variant_type_id!($ret_t), None,
-                &[ ($crate::__variant_type_id!($t0), $n0), ($crate::__variant_type_id!($t1), $n1), ($crate::__variant_type_id!($t2), $n2) ],
-                $defaults
-            );
-        }
-    };
-
-    // 3 args (Rust method takes host + a0 + a1 + a2), with return
-    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, -> $ret_t:ident, [ ($t0:ident, $n0:literal), ($t1:ident, $n1:literal), ($t2:ident, $n2:literal) ]) => {
-        {
-            unsafe extern "C" fn __call(
-                _method_userdata: *mut std::ffi::c_void,
-                instance: $crate::godot_ffi::GDExtensionClassInstancePtr,
-                args: *const $crate::godot_ffi::GDExtensionConstVariantPtr,
-                arg_count: $crate::godot_ffi::GDExtensionInt,
-                ret: $crate::godot_ffi::GDExtensionVariantPtr,
-                error: *mut $crate::godot_ffi::GDExtensionCallError,
-            ) {
-                if !error.is_null() { (*error).error = $crate::godot_ffi::GDEXTENSION_CALL_OK; }
-                if args.is_null() || arg_count < 1 { return; }
-                let a0 = $crate::__unpack_arg!($t0, *args.add(0));
-                let a1 = if arg_count > 1 { $crate::__unpack_arg!($t1, *args.add(1)) } else { Default::default() };
-                let a2 = if arg_count > 2 { $crate::__unpack_arg!($t2, *args.add(2)) } else { Default::default() };
-                if let Some(res) = $crate::macros::with_instance_user_data_and_host::<$Class, _>(instance, |obj, host| {
-                    obj.$method(host, a0, a1, a2)
-                }) {
-                    if !ret.is_null() {
-                        $crate::__pack_return!($ret_t, ret, res);
-                    }
-                }
-            }
-            $crate::godot_ffi::register_method(
-                $lib, $class_sn, $name, __call,
-                $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL,
-                true, $crate::__variant_type_id!($ret_t), None,
-                &[ ($crate::__variant_type_id!($t0), $n0), ($crate::__variant_type_id!($t1), $n1), ($crate::__variant_type_id!($t2), $n2) ]
-            );
-        }
-    };
-
-    // 4 args (Rust method takes host + a0 + a1 + a2 + a3), void
-    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, [ ($t0:ident, $n0:literal), ($t1:ident, $n1:literal), ($t2:ident, $n2:literal), ($t3:ident, $n3:literal) ]) => {
-        {
-            unsafe extern "C" fn __call(
-                _method_userdata: *mut std::ffi::c_void,
-                instance: $crate::godot_ffi::GDExtensionClassInstancePtr,
-                args: *const $crate::godot_ffi::GDExtensionConstVariantPtr,
-                arg_count: $crate::godot_ffi::GDExtensionInt,
-                _ret: $crate::godot_ffi::GDExtensionVariantPtr,
-                error: *mut $crate::godot_ffi::GDExtensionCallError,
-            ) {
-                if !error.is_null() { (*error).error = $crate::godot_ffi::GDEXTENSION_CALL_OK; }
-                if args.is_null() || arg_count < 1 { return; }
-                let a0 = $crate::__unpack_arg!($t0, *args.add(0));
-                let a1 = if arg_count > 1 { $crate::__unpack_arg!($t1, *args.add(1)) } else { Default::default() };
-                let a2 = if arg_count > 2 { $crate::__unpack_arg!($t2, *args.add(2)) } else { Default::default() };
-                let a3 = if arg_count > 3 { $crate::__unpack_arg!($t3, *args.add(3)) } else { Default::default() };
-                $crate::macros::with_instance_user_data_and_host::<$Class, _>(instance, |obj, host| {
-                    obj.$method(host, a0, a1, a2, a3);
-                });
-            }
-            $crate::godot_ffi::register_method(
-                $lib, $class_sn, $name, __call,
-                $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL,
-                false, $crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_NIL, None,
-                &[ ($crate::__variant_type_id!($t0), $n0), ($crate::__variant_type_id!($t1), $n1), ($crate::__variant_type_id!($t2), $n2), ($crate::__variant_type_id!($t3), $n3) ]
-            );
-        }
-    };
-
-    // 4 args (Rust method takes host + a0 + a1 + a2 + a3), void, with defaults
-    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, [ ($t0:ident, $n0:literal), ($t1:ident, $n1:literal), ($t2:ident, $n2:literal), ($t3:ident, $n3:literal) ], defaults: $defaults:expr) => {
-        {
-            unsafe extern "C" fn __call(
-                _method_userdata: *mut std::ffi::c_void,
-                instance: $crate::godot_ffi::GDExtensionClassInstancePtr,
-                args: *const $crate::godot_ffi::GDExtensionConstVariantPtr,
-                arg_count: $crate::godot_ffi::GDExtensionInt,
-                _ret: $crate::godot_ffi::GDExtensionVariantPtr,
-                error: *mut $crate::godot_ffi::GDExtensionCallError,
-            ) {
-                if !error.is_null() { (*error).error = $crate::godot_ffi::GDEXTENSION_CALL_OK; }
-                let a0 = if args.is_null() || arg_count < 1 { Default::default() } else { $crate::__unpack_arg!($t0, *args.add(0)) };
-                let a1 = if args.is_null() || arg_count < 2 { Default::default() } else { $crate::__unpack_arg!($t1, *args.add(1)) };
-                let a2 = if args.is_null() || arg_count < 3 { Default::default() } else { $crate::__unpack_arg!($t2, *args.add(2)) };
-                let a3 = if args.is_null() || arg_count < 4 { Default::default() } else { $crate::__unpack_arg!($t3, *args.add(3)) };
-                $crate::macros::with_instance_user_data_and_host::<$Class, _>(instance, |obj, host| {
-                    obj.$method(host, a0, a1, a2, a3);
-                });
-            }
-            $crate::godot_ffi::register_method_full_with_userdata_and_defaults(
-                $lib, $class_sn, $name, __call, None, std::ptr::null_mut(),
-                $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL,
-                false, $crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_NIL, None,
-                &[ ($crate::__variant_type_id!($t0), $n0), ($crate::__variant_type_id!($t1), $n1), ($crate::__variant_type_id!($t2), $n2), ($crate::__variant_type_id!($t3), $n3) ],
-                $defaults
-            );
-        }
-    };
-
-    // 4 args (Rust method takes host + a0 + a1 + a2 + a3), with return
-    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, -> $ret_t:ident, [ ($t0:ident, $n0:literal), ($t1:ident, $n1:literal), ($t2:ident, $n2:literal), ($t3:ident, $n3:literal) ]) => {
-        {
-            unsafe extern "C" fn __call(
-                _method_userdata: *mut std::ffi::c_void,
-                instance: $crate::godot_ffi::GDExtensionClassInstancePtr,
-                args: *const $crate::godot_ffi::GDExtensionConstVariantPtr,
-                arg_count: $crate::godot_ffi::GDExtensionInt,
-                ret: $crate::godot_ffi::GDExtensionVariantPtr,
-                error: *mut $crate::godot_ffi::GDExtensionCallError,
-            ) {
-                if !error.is_null() { (*error).error = $crate::godot_ffi::GDEXTENSION_CALL_OK; }
-                if args.is_null() || arg_count < 1 { return; }
-                let a0 = $crate::__unpack_arg!($t0, *args.add(0));
-                let a1 = if arg_count > 1 { $crate::__unpack_arg!($t1, *args.add(1)) } else { Default::default() };
-                let a2 = if arg_count > 2 { $crate::__unpack_arg!($t2, *args.add(2)) } else { Default::default() };
-                let a3 = if arg_count > 3 { $crate::__unpack_arg!($t3, *args.add(3)) } else { Default::default() };
-                if let Some(res) = $crate::macros::with_instance_user_data_and_host::<$Class, _>(instance, |obj, host| {
-                    obj.$method(host, a0, a1, a2, a3)
-                }) {
-                    if !ret.is_null() {
-                        $crate::__pack_return!($ret_t, ret, res);
-                    }
-                }
-            }
-            $crate::godot_ffi::register_method(
-                $lib, $class_sn, $name, __call,
-                $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL,
-                true, $crate::__variant_type_id!($ret_t), None,
-                &[ ($crate::__variant_type_id!($t0), $n0), ($crate::__variant_type_id!($t1), $n1), ($crate::__variant_type_id!($t2), $n2), ($crate::__variant_type_id!($t3), $n3) ]
-            );
-        }
-    };
-
-    // 5 args (Rust method takes host + a0 + a1 + a2 + a3 + a4), void
-    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, [ ($t0:ident, $n0:literal), ($t1:ident, $n1:literal), ($t2:ident, $n2:literal), ($t3:ident, $n3:literal), ($t4:ident, $n4:literal) ]) => {
-        {
-            unsafe extern "C" fn __call(
-                _method_userdata: *mut std::ffi::c_void,
-                instance: $crate::godot_ffi::GDExtensionClassInstancePtr,
-                args: *const $crate::godot_ffi::GDExtensionConstVariantPtr,
-                arg_count: $crate::godot_ffi::GDExtensionInt,
-                _ret: $crate::godot_ffi::GDExtensionVariantPtr,
-                error: *mut $crate::godot_ffi::GDExtensionCallError,
-            ) {
-                if !error.is_null() { (*error).error = $crate::godot_ffi::GDEXTENSION_CALL_OK; }
-                if args.is_null() || arg_count < 1 { return; }
-                let a0 = $crate::__unpack_arg!($t0, *args.add(0));
-                let a1 = if arg_count > 1 { $crate::__unpack_arg!($t1, *args.add(1)) } else { Default::default() };
-                let a2 = if arg_count > 2 { $crate::__unpack_arg!($t2, *args.add(2)) } else { Default::default() };
-                let a3 = if arg_count > 3 { $crate::__unpack_arg!($t3, *args.add(3)) } else { Default::default() };
-                let a4 = if arg_count > 4 { $crate::__unpack_arg!($t4, *args.add(4)) } else { Default::default() };
-                $crate::macros::with_instance_user_data_and_host::<$Class, _>(instance, |obj, host| {
-                    obj.$method(host, a0, a1, a2, a3, a4);
-                });
-            }
-            $crate::godot_ffi::register_method(
-                $lib, $class_sn, $name, __call,
-                $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL,
-                false, $crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_NIL, None,
-                &[ ($crate::__variant_type_id!($t0), $n0), ($crate::__variant_type_id!($t1), $n1), ($crate::__variant_type_id!($t2), $n2), ($crate::__variant_type_id!($t3), $n3), ($crate::__variant_type_id!($t4), $n4) ]
-            );
-        }
-    };
-
-    // 5 args (Rust method takes host + a0 + a1 + a2 + a3 + a4), void, with defaults
-    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, [ ($t0:ident, $n0:literal), ($t1:ident, $n1:literal), ($t2:ident, $n2:literal), ($t3:ident, $n3:literal), ($t4:ident, $n4:literal) ], defaults: $defaults:expr) => {
-        {
-            unsafe extern "C" fn __call(
-                _method_userdata: *mut std::ffi::c_void,
-                instance: $crate::godot_ffi::GDExtensionClassInstancePtr,
-                args: *const $crate::godot_ffi::GDExtensionConstVariantPtr,
-                arg_count: $crate::godot_ffi::GDExtensionInt,
-                _ret: $crate::godot_ffi::GDExtensionVariantPtr,
-                error: *mut $crate::godot_ffi::GDExtensionCallError,
-            ) {
-                if !error.is_null() { (*error).error = $crate::godot_ffi::GDEXTENSION_CALL_OK; }
-                let a0 = if args.is_null() || arg_count < 1 { Default::default() } else { $crate::__unpack_arg!($t0, *args.add(0)) };
-                let a1 = if args.is_null() || arg_count < 2 { Default::default() } else { $crate::__unpack_arg!($t1, *args.add(1)) };
-                let a2 = if args.is_null() || arg_count < 3 { Default::default() } else { $crate::__unpack_arg!($t2, *args.add(2)) };
-                let a3 = if args.is_null() || arg_count < 4 { Default::default() } else { $crate::__unpack_arg!($t3, *args.add(3)) };
-                let a4 = if args.is_null() || arg_count < 5 { Default::default() } else { $crate::__unpack_arg!($t4, *args.add(4)) };
-                $crate::macros::with_instance_user_data_and_host::<$Class, _>(instance, |obj, host| {
-                    obj.$method(host, a0, a1, a2, a3, a4);
-                });
-            }
-            $crate::godot_ffi::register_method_full_with_userdata_and_defaults(
-                $lib, $class_sn, $name, __call, None, std::ptr::null_mut(),
-                $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL,
-                false, $crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_NIL, None,
-                &[ ($crate::__variant_type_id!($t0), $n0), ($crate::__variant_type_id!($t1), $n1), ($crate::__variant_type_id!($t2), $n2), ($crate::__variant_type_id!($t3), $n3), ($crate::__variant_type_id!($t4), $n4) ],
-                $defaults
-            );
-        }
-    };
-
-    // 5 args (Rust method takes host + a0 + a1 + a2 + a3 + a4), with return
-    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, -> $ret_t:ident, [ ($t0:ident, $n0:literal), ($t1:ident, $n1:literal), ($t2:ident, $n2:literal), ($t3:ident, $n3:literal), ($t4:ident, $n4:literal) ]) => {
-        {
-            unsafe extern "C" fn __call(
-                _method_userdata: *mut std::ffi::c_void,
-                instance: $crate::godot_ffi::GDExtensionClassInstancePtr,
-                args: *const $crate::godot_ffi::GDExtensionConstVariantPtr,
-                arg_count: $crate::godot_ffi::GDExtensionInt,
-                ret: $crate::godot_ffi::GDExtensionVariantPtr,
-                error: *mut $crate::godot_ffi::GDExtensionCallError,
-            ) {
-                if !error.is_null() { (*error).error = $crate::godot_ffi::GDEXTENSION_CALL_OK; }
-                if args.is_null() || arg_count < 1 { return; }
-                let a0 = $crate::__unpack_arg!($t0, *args.add(0));
-                let a1 = if arg_count > 1 { $crate::__unpack_arg!($t1, *args.add(1)) } else { Default::default() };
-                let a2 = if arg_count > 2 { $crate::__unpack_arg!($t2, *args.add(2)) } else { Default::default() };
-                let a3 = if arg_count > 3 { $crate::__unpack_arg!($t3, *args.add(3)) } else { Default::default() };
-                let a4 = if arg_count > 4 { $crate::__unpack_arg!($t4, *args.add(4)) } else { Default::default() };
-                if let Some(res) = $crate::macros::with_instance_user_data_and_host::<$Class, _>(instance, |obj, host| {
-                    obj.$method(host, a0, a1, a2, a3, a4)
-                }) {
-                    if !ret.is_null() {
-                        $crate::__pack_return!($ret_t, ret, res);
-                    }
-                }
-            }
-            $crate::godot_ffi::register_method(
-                $lib, $class_sn, $name, __call,
-                $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL,
-                true, $crate::__variant_type_id!($ret_t), None,
-                &[ ($crate::__variant_type_id!($t0), $n0), ($crate::__variant_type_id!($t1), $n1), ($crate::__variant_type_id!($t2), $n2), ($crate::__variant_type_id!($t3), $n3), ($crate::__variant_type_id!($t4), $n4) ]
-            );
-        }
+    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, -> $ret_t:ident, [ $( ($t:ident, $n:literal) ),* $(,)? ]) => {
+        $crate::__bind_method_trampolines!(
+            $lib, $class_sn, $Class, $name, $method, host_method,
+            $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL, true, $ret_t, none, [ $( ($t, $n) ),* ]
+        )
     };
 }
 
 #[macro_export]
 macro_rules! bind_rust_static_method {
-    // 0 args, void
     ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident) => {
-        {
-            unsafe extern "C" fn __call(
-                _method_userdata: *mut std::ffi::c_void,
-                _instance: $crate::godot_ffi::GDExtensionClassInstancePtr,
-                _args: *const $crate::godot_ffi::GDExtensionConstVariantPtr,
-                _arg_count: $crate::godot_ffi::GDExtensionInt,
-                _ret: $crate::godot_ffi::GDExtensionVariantPtr,
-                error: *mut $crate::godot_ffi::GDExtensionCallError,
-            ) {
-                if !error.is_null() { (*error).error = $crate::godot_ffi::GDEXTENSION_CALL_OK; }
-                $Class::$method();
-            }
-            $crate::godot_ffi::register_method(
-                $lib, $class_sn, $name, __call,
-                $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL | $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_STATIC,
-                false, $crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_NIL, None, &[]
-            );
-        }
+        $crate::__bind_method_trampolines!(
+            $lib, $class_sn, $Class, $name, $method, static_method,
+            $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL | $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_STATIC,
+            false, void, none, []
+        )
     };
-
-    // 0 args, with return
     ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, -> $ret_t:ident) => {
-        {
-            unsafe extern "C" fn __call(
-                _method_userdata: *mut std::ffi::c_void,
-                _instance: $crate::godot_ffi::GDExtensionClassInstancePtr,
-                _args: *const $crate::godot_ffi::GDExtensionConstVariantPtr,
-                _arg_count: $crate::godot_ffi::GDExtensionInt,
-                ret: $crate::godot_ffi::GDExtensionVariantPtr,
-                error: *mut $crate::godot_ffi::GDExtensionCallError,
-            ) {
-                if !error.is_null() { (*error).error = $crate::godot_ffi::GDEXTENSION_CALL_OK; }
-                let res = $Class::$method();
-                if !ret.is_null() {
-                    $crate::__pack_return!($ret_t, ret, res);
-                }
-            }
-            $crate::godot_ffi::register_method(
-                $lib, $class_sn, $name, __call,
-                $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL | $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_STATIC,
-                true, $crate::__variant_type_id!($ret_t), None, &[]
-            );
-        }
+        $crate::__bind_method_trampolines!(
+            $lib, $class_sn, $Class, $name, $method, static_method,
+            $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL | $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_STATIC,
+            true, $ret_t, none, []
+        )
     };
-
-    // 1 arg, void
-    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, [ ($t0:ident, $n0:literal) ]) => {
-        {
-            unsafe extern "C" fn __call(
-                _method_userdata: *mut std::ffi::c_void,
-                _instance: $crate::godot_ffi::GDExtensionClassInstancePtr,
-                args: *const $crate::godot_ffi::GDExtensionConstVariantPtr,
-                arg_count: $crate::godot_ffi::GDExtensionInt,
-                _ret: $crate::godot_ffi::GDExtensionVariantPtr,
-                error: *mut $crate::godot_ffi::GDExtensionCallError,
-            ) {
-                if !error.is_null() { (*error).error = $crate::godot_ffi::GDEXTENSION_CALL_OK; }
-                if args.is_null() || arg_count < 1 { return; }
-                let a0 = $crate::__unpack_arg!($t0, *args.add(0));
-                $Class::$method(a0);
-            }
-            $crate::godot_ffi::register_method(
-                $lib, $class_sn, $name, __call,
-                $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL | $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_STATIC,
-                false, $crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_NIL, None,
-                &[ ($crate::__variant_type_id!($t0), $n0) ]
-            );
-        }
+    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, [ $( ($t:ident, $n:literal) ),* $(,)? ]) => {
+        $crate::__bind_method_trampolines!(
+            $lib, $class_sn, $Class, $name, $method, static_method,
+            $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL | $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_STATIC,
+            false, void, none, [ $( ($t, $n) ),* ]
+        )
     };
-
-    // 1 arg, with return
-    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, -> $ret_t:ident, [ ($t0:ident, $n0:literal) ]) => {
-        {
-            unsafe extern "C" fn __call(
-                _method_userdata: *mut std::ffi::c_void,
-                _instance: $crate::godot_ffi::GDExtensionClassInstancePtr,
-                args: *const $crate::godot_ffi::GDExtensionConstVariantPtr,
-                arg_count: $crate::godot_ffi::GDExtensionInt,
-                ret: $crate::godot_ffi::GDExtensionVariantPtr,
-                error: *mut $crate::godot_ffi::GDExtensionCallError,
-            ) {
-                if !error.is_null() { (*error).error = $crate::godot_ffi::GDEXTENSION_CALL_OK; }
-                if args.is_null() || arg_count < 1 { return; }
-                let a0 = $crate::__unpack_arg!($t0, *args.add(0));
-                let res = $Class::$method(a0);
-                if !ret.is_null() {
-                    $crate::__pack_return!($ret_t, ret, res);
-                }
-            }
-            $crate::godot_ffi::register_method(
-                $lib, $class_sn, $name, __call,
-                $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL | $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_STATIC,
-                true, $crate::__variant_type_id!($ret_t), None,
-                &[ ($crate::__variant_type_id!($t0), $n0) ]
-            );
-        }
-    };
-
-    // 2 args, void
-    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, [ ($t0:ident, $n0:literal), ($t1:ident, $n1:literal) ]) => {
-        {
-            unsafe extern "C" fn __call(
-                _method_userdata: *mut std::ffi::c_void,
-                _instance: $crate::godot_ffi::GDExtensionClassInstancePtr,
-                args: *const $crate::godot_ffi::GDExtensionConstVariantPtr,
-                arg_count: $crate::godot_ffi::GDExtensionInt,
-                _ret: $crate::godot_ffi::GDExtensionVariantPtr,
-                error: *mut $crate::godot_ffi::GDExtensionCallError,
-            ) {
-                if !error.is_null() { (*error).error = $crate::godot_ffi::GDEXTENSION_CALL_OK; }
-                if args.is_null() || arg_count < 1 { return; }
-                let a0 = $crate::__unpack_arg!($t0, *args.add(0));
-                let a1 = if arg_count > 1 { $crate::__unpack_arg!($t1, *args.add(1)) } else { Default::default() };
-                $Class::$method(a0, a1);
-            }
-            $crate::godot_ffi::register_method(
-                $lib, $class_sn, $name, __call,
-                $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL | $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_STATIC,
-                false, $crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_NIL, None,
-                &[ ($crate::__variant_type_id!($t0), $n0), ($crate::__variant_type_id!($t1), $n1) ]
-            );
-        }
-    };
-
-    // 2 args, with return
-    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, -> $ret_t:ident, [ ($t0:ident, $n0:literal), ($t1:ident, $n1:literal) ]) => {
-        {
-            unsafe extern "C" fn __call(
-                _method_userdata: *mut std::ffi::c_void,
-                _instance: $crate::godot_ffi::GDExtensionClassInstancePtr,
-                args: *const $crate::godot_ffi::GDExtensionConstVariantPtr,
-                arg_count: $crate::godot_ffi::GDExtensionInt,
-                ret: $crate::godot_ffi::GDExtensionVariantPtr,
-                error: *mut $crate::godot_ffi::GDExtensionCallError,
-            ) {
-                if !error.is_null() { (*error).error = $crate::godot_ffi::GDEXTENSION_CALL_OK; }
-                if args.is_null() || arg_count < 1 { return; }
-                let a0 = $crate::__unpack_arg!($t0, *args.add(0));
-                let a1 = if arg_count > 1 { $crate::__unpack_arg!($t1, *args.add(1)) } else { Default::default() };
-                let res = $Class::$method(a0, a1);
-                if !ret.is_null() {
-                    $crate::__pack_return!($ret_t, ret, res);
-                }
-            }
-            $crate::godot_ffi::register_method(
-                $lib, $class_sn, $name, __call,
-                $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL | $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_STATIC,
-                true, $crate::__variant_type_id!($ret_t), None,
-                &[ ($crate::__variant_type_id!($t0), $n0), ($crate::__variant_type_id!($t1), $n1) ]
-            );
-        }
-    };
-
-    // 3 args, void
-    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, [ ($t0:ident, $n0:literal), ($t1:ident, $n1:literal), ($t2:ident, $n2:literal) ]) => {
-        {
-            unsafe extern "C" fn __call(
-                _method_userdata: *mut std::ffi::c_void,
-                _instance: $crate::godot_ffi::GDExtensionClassInstancePtr,
-                args: *const $crate::godot_ffi::GDExtensionConstVariantPtr,
-                arg_count: $crate::godot_ffi::GDExtensionInt,
-                _ret: $crate::godot_ffi::GDExtensionVariantPtr,
-                error: *mut $crate::godot_ffi::GDExtensionCallError,
-            ) {
-                if !error.is_null() { (*error).error = $crate::godot_ffi::GDEXTENSION_CALL_OK; }
-                if args.is_null() || arg_count < 1 { return; }
-                let a0 = $crate::__unpack_arg!($t0, *args.add(0));
-                let a1 = if arg_count > 1 { $crate::__unpack_arg!($t1, *args.add(1)) } else { Default::default() };
-                let a2 = if arg_count > 2 { $crate::__unpack_arg!($t2, *args.add(2)) } else { Default::default() };
-                $Class::$method(a0, a1, a2);
-            }
-            $crate::godot_ffi::register_method(
-                $lib, $class_sn, $name, __call,
-                $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL | $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_STATIC,
-                false, $crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_NIL, None,
-                &[ ($crate::__variant_type_id!($t0), $n0), ($crate::__variant_type_id!($t1), $n1), ($crate::__variant_type_id!($t2), $n2) ]
-            );
-        }
-    };
-
-    // 4 args, void
-    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, [ ($t0:ident, $n0:literal), ($t1:ident, $n1:literal), ($t2:ident, $n2:literal), ($t3:ident, $n3:literal) ]) => {
-        {
-            unsafe extern "C" fn __call(
-                _method_userdata: *mut std::ffi::c_void,
-                _instance: $crate::godot_ffi::GDExtensionClassInstancePtr,
-                args: *const $crate::godot_ffi::GDExtensionConstVariantPtr,
-                arg_count: $crate::godot_ffi::GDExtensionInt,
-                _ret: $crate::godot_ffi::GDExtensionVariantPtr,
-                error: *mut $crate::godot_ffi::GDExtensionCallError,
-            ) {
-                if !error.is_null() { (*error).error = $crate::godot_ffi::GDEXTENSION_CALL_OK; }
-                if args.is_null() || arg_count < 1 { return; }
-                let a0 = $crate::__unpack_arg!($t0, *args.add(0));
-                let a1 = if arg_count > 1 { $crate::__unpack_arg!($t1, *args.add(1)) } else { Default::default() };
-                let a2 = if arg_count > 2 { $crate::__unpack_arg!($t2, *args.add(2)) } else { Default::default() };
-                let a3 = if arg_count > 3 { $crate::__unpack_arg!($t3, *args.add(3)) } else { Default::default() };
-                $Class::$method(a0, a1, a2, a3);
-            }
-            $crate::godot_ffi::register_method(
-                $lib, $class_sn, $name, __call,
-                $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL | $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_STATIC,
-                false, $crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_NIL, None,
-                &[ ($crate::__variant_type_id!($t0), $n0), ($crate::__variant_type_id!($t1), $n1), ($crate::__variant_type_id!($t2), $n2), ($crate::__variant_type_id!($t3), $n3) ]
-            );
-        }
+    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, -> $ret_t:ident, [ $( ($t:ident, $n:literal) ),* $(,)? ]) => {
+        $crate::__bind_method_trampolines!(
+            $lib, $class_sn, $Class, $name, $method, static_method,
+            $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_NORMAL | $crate::godot_ffi::GDEXTENSION_METHOD_FLAG_STATIC,
+            true, $ret_t, none, [ $( ($t, $n) ),* ]
+        )
     };
 }
 
@@ -1680,6 +856,18 @@ macro_rules! godot_init {
             $crate::godot_ffi::gdextension_entry(p_get_proc_address, p_library, r_initialization)
         }
     };
+    ($init_fn:path, pre_init: $pre_init_fn:path) => {
+        #[no_mangle]
+        pub unsafe extern "C" fn godot_rust_gdextension_entry(
+            p_get_proc_address: $crate::godot_ffi::GDExtensionInterfaceGetProcAddress,
+            p_library: $crate::godot_ffi::GDExtensionClassLibraryPtr,
+            r_initialization: *mut $crate::godot_ffi::GDExtensionInitialization,
+        ) -> $crate::godot_ffi::GDExtensionBool {
+            $pre_init_fn();
+            $crate::godot_ffi::set_game_init_callback($init_fn);
+            $crate::godot_ffi::gdextension_entry(p_get_proc_address, p_library, r_initialization)
+        }
+    };
 }
 
 /// Registers all listed `GodotRustClass` types in order and exports the GDExtension entry point.
@@ -1689,20 +877,21 @@ macro_rules! godot_rust_classes {
         pub unsafe fn register_game_classes(
             library: $crate::godot_ffi::GDExtensionClassLibraryPtr,
         ) {
+            let _ = library;
             $(
                 $crate::godot_ffi::register_rust_class::<$Class>(library);
             )*
             register_auto_docs();
         }
 
-        $crate::godot_init!(register_game_classes);
+        $crate::godot_init!(register_game_classes, pre_init: register_auto_method_hashes);
     };
 }
 
 /// Registers an enum and its integer constants in Godot ClassDB.
 ///
 /// Usage:
-/// ```rust
+/// ```rust,ignore
 /// bind_enum!(library, class_sn, "AttachType", {
 ///     ANYPUT = 0,
 ///     INPUT = 1,

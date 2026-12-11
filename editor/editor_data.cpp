@@ -57,7 +57,7 @@ void EditorSelectionHistory::cleanup_history() {
 				// If the node is a MultiNodeEdit node, examine it and see if anything is missing from it.
 				Ref<MultiNodeEdit> multi_node_edit = history[i].path[j].ref;
 				if (multi_node_edit.is_valid()) {
-					Node *root = EditorNode::get_singleton()->get_edited_scene();
+					Node *root = multi_node_edit->get_scene_root();
 					if (root) {
 						for (int k = 0; k < multi_node_edit->get_node_count(); k++) {
 							NodePath np = multi_node_edit->get_node(k);
@@ -441,10 +441,23 @@ void EditorData::apply_changes_in_editors() {
 void EditorData::paste_object_params(Object *p_object) {
 	ERR_FAIL_NULL(p_object);
 	undo_redo_manager->create_action(TTR("Paste Params"));
-	for (const PropertyData &E : clipboard) {
-		String name = E.name;
-		undo_redo_manager->add_do_property(p_object, name, E.value);
-		undo_redo_manager->add_undo_property(p_object, name, p_object->get(name));
+	if (MultiNodeEdit *mne = Object::cast_to<MultiNodeEdit>(p_object)) {
+		const Vector<Node *> resolved = mne->get_resolved_nodes();
+		for (Node *n : resolved) {
+			for (const PropertyData &E : clipboard) {
+				String name = E.name;
+				undo_redo_manager->add_do_property(n, name, E.value);
+				undo_redo_manager->add_undo_property(n, name, n->get(name));
+			}
+		}
+		undo_redo_manager->add_do_method(mne, "_emit_property_changed", "");
+		undo_redo_manager->add_undo_method(mne, "_emit_property_changed", "");
+	} else {
+		for (const PropertyData &E : clipboard) {
+			String name = E.name;
+			undo_redo_manager->add_do_property(p_object, name, E.value);
+			undo_redo_manager->add_undo_property(p_object, name, p_object->get(name));
+		}
 	}
 	undo_redo_manager->commit_action();
 }
@@ -1622,7 +1635,9 @@ void EditorSelection::_update_node_list(DocumentSelection &p_document) {
 }
 
 void EditorSelection::update(bool p_deferred) {
-	_update_node_list(_context_document());
+	for (KeyValue<ObjectID, DocumentSelection> &E : documents) {
+		_update_node_list(E.value);
+	}
 
 	if (!changed) {
 		return;

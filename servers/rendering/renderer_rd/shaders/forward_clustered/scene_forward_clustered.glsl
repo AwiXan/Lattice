@@ -2300,6 +2300,10 @@ void fragment_shader(in SceneData scene_data) {
 
 			for (int i = 0; i < 4; i++) {
 				ivec2 offset = ivec2(i & 1, i >> 1);
+				float bilinear_w = (offset.x == 1 ? src_f.x : 1.0 - src_f.x) * (offset.y == 1 ? src_f.y : 1.0 - src_f.y);
+				if (bilinear_w <= 0.0) {
+					continue;
+				}
 				ivec2 src = clamp(src_base + offset, ivec2(0), gi_max);
 				ivec2 src_nr_coord = min(src << implementation_data.gi_upscale_shift, nr_max);
 				vec4 src_nr = GI_FETCH(normal_roughness_buffer, src_nr_coord);
@@ -2314,24 +2318,29 @@ void fragment_shader(in SceneData scene_data) {
 				src_roughness /= (127.0 / 255.0);
 
 				float facing = dot(normal, normalize(src_nr.xyz * 2.0 - 1.0));
-				if (facing - abs(src_roughness - roughness) * 0.5 > best_facing) {
-					best_facing = facing - abs(src_roughness - roughness) * 0.5;
+				float score = facing - abs(src_roughness - roughness) * 0.5;
+				if (score > best_facing) {
+					best_facing = score;
 					best_src = src;
 				}
 
 				// Soft, and flat where normals are alike: normal maps vary the normal from pixel to
 				// pixel, and the weights must not follow that.
-				float weight = smoothstep(0.3, 0.9, facing);
-				weight *= (offset.x == 1 ? src_f.x : 1.0 - src_f.x) * (offset.y == 1 ? src_f.y : 1.0 - src_f.y);
+				float weight = smoothstep(0.3, 0.9, facing) * bilinear_w;
+				if (weight <= 0.0) {
+					continue;
+				}
 				float src_reflection_weight = weight * max(0.0, 1.0 - abs(src_roughness - roughness) * 2.0);
 
 				vec2 src_blend = GI_FETCH(ambient_reflection_blend_buffer, src).rg;
 				ambient_sum += GI_FETCH(ambient_buffer, src).rgb * src_blend.r * weight;
 				ambient_alpha += src_blend.r * weight;
 				ambient_weight += weight;
-				reflection_sum += GI_FETCH(reflection_buffer, src).rgb * src_blend.g * src_reflection_weight;
-				reflection_alpha += src_blend.g * src_reflection_weight;
-				reflection_weight += src_reflection_weight;
+				if (src_reflection_weight > 0.0) {
+					reflection_sum += GI_FETCH(reflection_buffer, src).rgb * src_blend.g * src_reflection_weight;
+					reflection_alpha += src_blend.g * src_reflection_weight;
+					reflection_weight += src_reflection_weight;
+				}
 			}
 
 			vec2 best_blend = GI_FETCH(ambient_reflection_blend_buffer, best_src).rg;

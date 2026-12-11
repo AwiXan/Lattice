@@ -35,8 +35,12 @@
 
 class Button;
 class EditorSpinSlider;
+class EditorVariantTypeOptionButton;
 class EditorVariantTypePopupMenu;
+class LineEdit;
 class MarginContainer;
+class MenuButton;
+class PopupMenu;
 
 class EditorPropertyArrayObject : public RefCounted {
 	GDCLASS(EditorPropertyArrayObject, RefCounted);
@@ -182,26 +186,56 @@ public:
 class EditorPropertyDictionary : public EditorProperty {
 	GDCLASS(EditorPropertyDictionary, EditorProperty);
 
+	enum EntryMenuAction {
+		ENTRY_COPY,
+		ENTRY_PASTE,
+		ENTRY_DUPLICATE,
+		ENTRY_SUBMENU_KEY_TYPE,
+		ENTRY_SUBMENU_VALUE_TYPE,
+		ENTRY_MOVE_UP,
+		ENTRY_MOVE_DOWN,
+		ENTRY_REMOVE,
+	};
+
+	enum SortOption {
+		SORT_KEY_ASC,
+		SORT_KEY_DESC,
+		SORT_VALUE_ASC,
+		SORT_VALUE_DESC,
+	};
+
 	struct Slot {
 		Ref<EditorPropertyDictionaryObject> object;
-		HBoxContainer *container = nullptr;
+		VBoxContainer *container = nullptr;
+		HBoxContainer *top_row = nullptr;
+		HBoxContainer *bottom_row = nullptr;
+		Control *bottom_indent = nullptr;
+		HBoxContainer *key_holder = nullptr;
+		HBoxContainer *val_holder = nullptr;
 		int index = -1;
 		Variant::Type type = Variant::VARIANT_MAX;
 		Variant::Type key_type = Variant::VARIANT_MAX;
 		bool as_id = false;
 		bool key_as_id = false;
+		bool stacked_layout = false;
 		EditorProperty *prop = nullptr;
 		EditorProperty *prop_key = nullptr;
-		Button *edit_button = nullptr;
+		Button *reorder_button = nullptr;
+		Button *menu_button = nullptr;
 		Button *remove_button = nullptr;
 		String prop_name;
 		String key_name;
 
 		void set_index(int p_idx) {
 			index = p_idx;
-			prop_name = object->get_property_name_for_index(p_idx);
-			key_name = object->get_key_name_for_index(p_idx);
-			update_prop_or_index();
+			if (p_idx >= 0) {
+				prop_name = object->get_property_name_for_index(p_idx);
+				key_name = object->get_key_name_for_index(p_idx);
+				update_prop_or_index();
+			} else {
+				prop_name = String();
+				key_name = String();
+			}
 		}
 
 		void set_prop(EditorProperty *p_prop) {
@@ -221,42 +255,73 @@ class EditorPropertyDictionary : public EditorProperty {
 		}
 
 		void update_prop_or_index() {
-			prop->set_object_and_property(object.ptr(), prop_name);
-			if (prop_key) {
+			if (prop && !prop_name.is_empty()) {
+				prop->set_object_and_property(object.ptr(), prop_name);
+			}
+			if (prop_key && !key_name.is_empty()) {
 				prop_key->set_object_and_property(object.ptr(), key_name);
-			} else {
-				prop->set_label(object->get_label_for_index(index));
 			}
 		}
 	};
 
-	EditorVariantTypePopupMenu *change_type = nullptr;
+	PopupMenu *entry_menu = nullptr;
+	EditorVariantTypePopupMenu *change_key_type_menu = nullptr;
+	EditorVariantTypePopupMenu *change_value_type_menu = nullptr;
 	bool updating = false;
 
 	bool preview_value = false;
 	Ref<EditorPropertyDictionaryObject> object;
 	int page_length = 20;
 	int page_index = 0;
-	int changing_type_index = EditorPropertyDictionaryObject::NOT_CHANGING_TYPE;
+	int menu_target_index = EditorPropertyDictionaryObject::NOT_CHANGING_TYPE;
 	Button *edit = nullptr;
 	PanelContainer *container = nullptr;
 	VBoxContainer *property_vbox = nullptr;
-	PanelContainer *add_panel = nullptr;
+	HBoxContainer *toolbar_hbox = nullptr;
+	LineEdit *search_box = nullptr;
+	MenuButton *sort_button = nullptr;
+	Button *paste_button = nullptr;
+	HBoxContainer *add_hbox = nullptr;
+	EditorVariantTypeOptionButton *add_key_type_option = nullptr;
+	EditorVariantTypeOptionButton *add_value_type_option = nullptr;
 	Button *button_add_item = nullptr;
 	EditorPaginator *paginator = nullptr;
 	LocalVector<Slot> slots;
-	void _create_new_property_slot(int p_idx);
+	Vector<int> filtered_indices;
+	String filter_text;
+
+	int reorder_slot_pos = -1;
+	int reorder_from_index = -1;
+	int reorder_to_index = -1;
+	float reorder_mouse_y_delta = 0.0f;
+
+	void _create_new_property_slot(int p_slot_pos);
+	void _update_slot_layout(Slot &p_slot, bool p_stacked);
+	void _update_filtered_indices(const Dictionary &p_dict);
+	void _update_add_type_defaults(const Dictionary &p_dict);
+	void _update_toolbar_state();
+	void _update_nested_container_style();
+	bool _is_nested_in_container() const;
 
 	void _page_changed(int p_page);
 	void _edit_pressed();
+	void _search_text_changed(const String &p_text);
+	void _sort_menu_selected(int p_id);
 	void _property_changed(const String &p_property, Variant p_value, const String &p_name = "", bool p_changing = false);
 	void _resource_selected(const String &p_path, Ref<Resource> p_resource);
-	void _change_type(Object *p_button, int p_slot_index);
-	void _change_type_menu(int p_index);
+	void _open_entry_menu(Object *p_button, int p_slot_pos);
+	void _entry_menu_selected(int p_id);
+	void _change_key_type_menu(int p_type);
+	void _change_value_type_menu(int p_type);
 
-	void _add_key_value();
+	void _reorder_button_gui_input(const Ref<InputEvent> &p_event);
+	void _reorder_button_down(int p_slot_pos);
+	void _reorder_button_up();
+
+	void _add_element_pressed();
+	void _paste_entry_pressed(int p_insert_after_index = -1);
 	void _object_id_selected(const StringName &p_property, ObjectID p_id);
-	void _remove_pressed(int p_slot_index);
+	void _remove_pressed(int p_slot_pos);
 
 	Variant::Type key_subtype;
 	PropertyHint key_subtype_hint;

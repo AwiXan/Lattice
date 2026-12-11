@@ -1635,6 +1635,8 @@ public:
 	// HDDAGI
 
 	PASS15(environment_set_hddagi, RID, bool, int, RSE::EnvironmentHDDAGICascadeFormat, float, bool, float, bool, float, float, float, float, float, bool, bool)
+	PASS8(environment_set_hddagi_lighting, RID, float, float, float, float, float, float, float)
+	PASS7(environment_set_hddagi_filtering_and_quality, RID, float, float, float, int, int, int)
 
 	PASS1RC(bool, environment_get_hddagi_enabled, RID)
 	PASS1RC(RSE::EnvironmentHDDAGICascadeFormat, environment_get_hddagi_cascade_format, RID)

@@ -53,6 +53,8 @@
 #include "scene/gui/popup_menu.h"
 #include "scene/gui/tab_bar.h"
 #include "scene/gui/texture_rect.h"
+#include "scene/resources/packed_scene.h"
+#include "servers/display/display_server.h"
 
 void EditorSceneTabs::_notification(int p_what) {
 	switch (p_what) {
@@ -143,13 +145,28 @@ void EditorSceneTabs::_scene_tab_input(const Ref<InputEvent> &p_input) {
 				EditorNode::get_singleton()->trigger_menu_option(EditorNode::SCENE_NEW_SCENE, true);
 			}
 		} else if (mb->get_button_index() == MouseButton::RIGHT && mb->is_pressed()) {
-			// Context menu.
-			_update_context_menu();
+			// Context menu: resolve tab under click coordinates so fast/unhovered clicks still target that tab.
+			int tab_id = scene_tabs->get_tab_idx_at_point(mb->get_position());
+			if (tab_id < 0) {
+				tab_id = scene_tabs->get_hovered_tab();
+			}
+			_update_context_menu(tab_id);
 
 			scene_tabs_context_menu->set_position(scene_tabs->get_screen_position() + mb->get_position());
 			scene_tabs_context_menu->reset_size();
 			scene_tabs_context_menu->popup();
 		}
+	}
+}
+
+void EditorSceneTabs::_scene_tab_add_input(const Ref<InputEvent> &p_input) {
+	Ref<InputEventMouseButton> mb = p_input;
+	if (mb.is_valid() && mb->get_button_index() == MouseButton::RIGHT && mb->is_pressed()) {
+		_update_context_menu(-1);
+		scene_tabs_context_menu->set_position(scene_tab_add->get_screen_position() + mb->get_position());
+		scene_tabs_context_menu->reset_size();
+		scene_tabs_context_menu->popup();
+		scene_tab_add->accept_event();
 	}
 }
 
@@ -203,7 +220,7 @@ Variant EditorSceneTabs::_tabs_get_drag_data(const Point2 &p_point) {
 	return data;
 }
 
-void EditorSceneTabs::_update_context_menu() {
+void EditorSceneTabs::_update_context_menu(int p_tab_id) {
 #define DISABLE_LAST_OPTION_IF(m_condition) \
 	if (m_condition) { \
 		scene_tabs_context_menu->set_item_disabled(-1, true); \
@@ -212,11 +229,17 @@ void EditorSceneTabs::_update_context_menu() {
 	scene_tabs_context_menu->clear();
 	scene_tabs_context_menu->reset_size();
 
-	int tab_id = scene_tabs->get_hovered_tab();
+	int tab_id = p_tab_id;
 	bool no_root_node = !EditorNode::get_editor_data().get_edited_scene_root(tab_id);
 
 	scene_tabs_context_menu->add_shortcut(ED_GET_SHORTCUT("editor/new_scene"), EditorNode::SCENE_NEW_SCENE);
+	scene_tabs_context_menu->add_shortcut(ED_GET_SHORTCUT("editor/new_inherited_scene"), EditorNode::SCENE_NEW_INHERITED_SCENE);
 	if (tab_id >= 0) {
+		const String tab_scene_path = EditorNode::get_editor_data().get_scene_path(tab_id);
+		if (ResourceLoader::exists(tab_scene_path)) {
+			scene_tabs_context_menu->add_icon_item(get_editor_theme_icon(SNAME("CreateNewSceneFrom")), TTR("New Inherited Scene from This Tab"), SCENE_NEW_INHERITED);
+		}
+		scene_tabs_context_menu->add_separator();
 		scene_tabs_context_menu->add_shortcut(ED_GET_SHORTCUT("editor/save_scene"), SCENE_SAVE_SCENE);
 		DISABLE_LAST_OPTION_IF(no_root_node);
 		scene_tabs_context_menu->add_shortcut(ED_GET_SHORTCUT("editor/save_scene_as"), SCENE_SAVE_AS_SCENE);
@@ -240,6 +263,8 @@ void EditorSceneTabs::_update_context_menu() {
 		scene_tabs_context_menu->add_separator();
 		scene_tabs_context_menu->add_item(TTR("Show in FileSystem"), SCENE_SHOW_IN_FILESYSTEM);
 		DISABLE_LAST_OPTION_IF(!ResourceLoader::exists(scene_path));
+		scene_tabs_context_menu->add_icon_item(get_editor_theme_icon(SNAME("ActionCopy")), TTR("Copy Scene Path"), SCENE_COPY_PATH);
+		DISABLE_LAST_OPTION_IF(scene_path.is_empty());
 		scene_tabs_context_menu->add_item(TTR("Play This Scene"), SCENE_RUN);
 		DISABLE_LAST_OPTION_IF(no_root_node);
 		scene_tabs_context_menu->add_item(TTR("Set as Main Scene"), SCENE_SET_AS_MAIN_SCENE);
@@ -289,9 +314,12 @@ void EditorSceneTabs::_update_scene_list() {
 	PopupMenu *popup = scene_list->get_popup();
 	popup->clear();
 
+	const int current_tab = scene_tabs->get_current_tab();
 	for (int i = 0; i < scene_tabs->get_tab_count(); i++) {
-		popup->add_item(scene_tabs->get_tab_title(i), i);
+		popup->add_radio_check_item(scene_tabs->get_tab_title(i), i);
 		popup->set_item_icon(i, scene_tabs->get_tab_icon(i));
+		popup->set_item_checked(i, i == current_tab);
+		popup->set_item_tooltip(i, scene_tabs->get_tab_tooltip(i));
 	}
 }
 
@@ -328,38 +356,68 @@ void EditorSceneTabs::update_scene_tabs() {
 }
 
 void EditorSceneTabs::_draw_scene_colors() {
-	// A line under each tab in its scene's color: the same line runs along the
-	// top of every pane showing that scene.
 	EditorData &editor_data = EditorNode::get_editor_data();
-	if (!editor_data.are_scene_colors_shown()) {
-		return;
-	}
-	const real_t thickness = Math::round(2 * EDSCALE);
+	const bool show_scene_colors = editor_data.are_scene_colors_shown();
+	const int current_tab = scene_tabs->get_current_tab();
+	const Color accent_color = get_theme_color(SNAME("accent_color"), EditorStringName(Editor));
+	const Color warning_color = get_theme_color(SNAME("warning_color"), EditorStringName(Editor));
+
+	const real_t active_thickness = Math::round(2.5 * EDSCALE);
+	const real_t bottom_thickness = Math::round(2 * EDSCALE);
 	const real_t inset = Math::round(3 * EDSCALE);
-	for (int i = 0; i < scene_tabs->get_tab_count() && i < editor_data.get_edited_scene_count(); i++) {
+	const int tab_count = MIN(scene_tabs->get_tab_count(), editor_data.get_edited_scene_count());
+
+	for (int i = 0; i < tab_count; i++) {
 		const Rect2 rect = scene_tabs->get_tab_rect(i);
 		if (!rect.has_area()) {
 			continue;
 		}
-		scene_tabs->draw_rect(Rect2(rect.position.x + inset, rect.position.y + rect.size.y - thickness, MAX((real_t)0, rect.size.x - inset * 2), thickness), editor_data.get_scene_color(i));
+		const bool is_active = (i == current_tab);
+		const Color scene_color = show_scene_colors ? editor_data.get_scene_color(i) : accent_color;
+
+		if (is_active) {
+			scene_tabs->draw_rect(
+					Rect2(rect.position.x + inset, rect.position.y, MAX((real_t)0, rect.size.x - inset * 2), active_thickness),
+					scene_color);
+		}
+
+		if (show_scene_colors) {
+			Color bottom_color = scene_color;
+			if (!is_active) {
+				bottom_color.a *= 0.7f;
+			}
+			scene_tabs->draw_rect(
+					Rect2(rect.position.x + inset, rect.position.y + rect.size.y - bottom_thickness, MAX((real_t)0, rect.size.x - inset * 2), bottom_thickness),
+					bottom_color);
+		}
+
+		if (EditorNode::get_singleton()->is_scene_unsaved(i)) {
+			const real_t pip_r = MAX((real_t)2.0, Math::round(2.2 * EDSCALE));
+			scene_tabs->draw_circle(
+					Point2(rect.position.x + inset + pip_r + 1 * EDSCALE, rect.position.y + active_thickness + pip_r + 2 * EDSCALE),
+					pip_r,
+					warning_color);
+		}
 	}
 }
 
 void EditorSceneTabs::_update_tab_titles() {
 	bool show_rb = EDITOR_GET("interface/scene_tabs/show_script_button");
 	const String main_scene_path = ResourceUID::ensure_path(GLOBAL_GET("application/run/main_scene"));
+	const int edited_count = EditorNode::get_editor_data().get_edited_scene_count();
+	const int current_tab = EditorNode::get_editor_data().get_edited_scene();
 
 	// Get all scene names, which may be ambiguous.
 	Vector<String> disambiguated_scene_names;
 	Vector<String> full_path_names;
-	for (int i = 0; i < EditorNode::get_editor_data().get_edited_scene_count(); i++) {
+	for (int i = 0; i < edited_count; i++) {
 		disambiguated_scene_names.append(EditorNode::get_editor_data().get_scene_title(i));
 		full_path_names.append(EditorNode::get_editor_data().get_scene_path(i));
 	}
 	EditorNode::disambiguate_filenames(full_path_names, disambiguated_scene_names);
 
 	Ref<Texture2D> script_icon = get_editor_theme_icon(SNAME("Script"));
-	for (int i = 0; i < EditorNode::get_editor_data().get_edited_scene_count(); i++) {
+	for (int i = 0; i < edited_count; i++) {
 		Node *type_node = EditorNode::get_editor_data().get_edited_scene_root(i);
 		Ref<Texture2D> icon;
 		if (type_node) {
@@ -367,10 +425,34 @@ void EditorSceneTabs::_update_tab_titles() {
 		}
 		scene_tabs->set_tab_icon(i, icon);
 
-		bool unsaved = EditorUndoRedoManager::get_singleton()->is_history_unsaved(EditorNode::get_editor_data().get_scene_history_id(i));
-		scene_tabs->set_tab_title(i, disambiguated_scene_names[i] + (unsaved ? "(*)" : ""));
+		const bool unsaved = EditorNode::get_singleton()->is_scene_unsaved(i);
+		const String &scene_path = full_path_names[i];
+		const bool is_main_scene = !main_scene_path.is_empty() && main_scene_path == scene_path;
+		scene_tabs->set_tab_title(i, disambiguated_scene_names[i] + (unsaved ? " (*)" : ""));
 
-		if (!main_scene_path.is_empty() && main_scene_path == EditorNode::get_editor_data().get_scene_path(i)) {
+		String tooltip = scene_path.is_empty() ? (type_node ? TTR("Unsaved scene") : TTR("Empty tab")) : scene_path;
+		if (type_node) {
+			tooltip += vformat("\n%s: %s", TTR("Root Type"), type_node->get_class());
+			if (type_node->get_scene_inherited_state().is_valid()) {
+				const String base_path = type_node->get_scene_inherited_state()->get_path();
+				if (!base_path.is_empty()) {
+					tooltip += vformat("\n%s: %s", TTR("Inherited From"), base_path);
+				}
+			}
+		}
+		if (is_main_scene) {
+			tooltip += "\n" + TTR("Main Scene");
+		}
+		if (unsaved) {
+			tooltip += "\n" + TTR("Has unsaved changes");
+		}
+		if (i == current_tab) {
+			tooltip += "\n" + TTR("Currently active");
+		}
+		tooltip += "\n" + TTR("Middle-click to close | Right-click for actions");
+		scene_tabs->set_tab_tooltip(i, tooltip);
+
+		if (is_main_scene) {
 			scene_tabs->set_font_color_override(i, TabBar::DRAW_DISABLED, get_theme_color(SNAME("accent_color"), EditorStringName(Editor)) * Color(1, 1, 1, 0.7));
 			scene_tabs->set_font_color_override(i, TabBar::DRAW_NORMAL, get_theme_color(SNAME("accent_color"), EditorStringName(Editor)) * Color(1, 1, 1, 0.7));
 			scene_tabs->set_font_color_override(i, TabBar::DRAW_HOVER, get_theme_color(SNAME("accent_color"), EditorStringName(Editor)));
@@ -396,19 +478,30 @@ void EditorSceneTabs::_update_tab_titles() {
 		}
 	}
 
-	int current_tab = EditorNode::get_editor_data().get_edited_scene();
-	if (scene_tabs->get_tab_count() > 0 && scene_tabs->get_current_tab() != current_tab) {
-		scene_tabs->set_block_signals(true);
-		scene_tabs->set_current_tab(current_tab);
-		scene_tabs->set_block_signals(false);
+	const bool selection_or_count_changed = (current_tab != last_synced_tab || edited_count != last_synced_count);
+	last_synced_tab = current_tab;
+	last_synced_count = edited_count;
+
+	if (scene_tabs->get_tab_count() > 0 && current_tab >= 0 && current_tab < scene_tabs->get_tab_count()) {
+		if (scene_tabs->get_current_tab() != current_tab) {
+			scene_tabs->set_block_signals(true);
+			scene_tabs->set_current_tab(current_tab);
+			scene_tabs->set_block_signals(false);
+		}
+		if (selection_or_count_changed) {
+			scene_tabs->ensure_tab_visible(current_tab);
+		}
 	}
 
+	scene_tabs->queue_redraw();
 	_scene_tabs_resized();
 }
 
 void EditorSceneTabs::_scene_tabs_resized() {
 	const Size2 add_button_size = Size2(scene_tab_add->get_size().x, scene_tabs->get_size().y);
-	if (scene_tabs->get_offset_buttons_visible()) {
+	const bool overflow = scene_tabs->get_offset_buttons_visible();
+	scene_tab_add_ph->set_visible(overflow);
+	if (overflow) {
 		// Move the add button to a fixed position.
 		if (scene_tab_add->get_parent() == scene_tabs) {
 			scene_tabs->remove_child(scene_tab_add);
@@ -434,6 +527,9 @@ void EditorSceneTabs::_scene_tabs_resized() {
 		} else {
 			scene_tab_add->set_rect(Rect2(Point2(last_tab.position.x + last_tab.size.width + hsep, last_tab.position.y), add_button_size));
 		}
+	}
+	if (scene_tabs->get_current_tab() >= 0 && scene_tabs->get_current_tab() < scene_tabs->get_tab_count()) {
+		scene_tabs->ensure_tab_visible(scene_tabs->get_current_tab());
 	}
 }
 
@@ -546,9 +642,10 @@ EditorSceneTabs::EditorSceneTabs() {
 
 	scene_tab_add = memnew(Button);
 	scene_tab_add->set_flat(true);
-	scene_tab_add->set_tooltip_text(TTR("Add a new scene."));
+	scene_tab_add->set_tooltip_text(TTR("Add a new scene (Right-click for New Inherited Scene)."));
 	scene_tabs->add_child(scene_tab_add);
 	scene_tab_add->connect(SceneStringName(pressed), callable_mp(EditorNode::get_singleton(), &EditorNode::trigger_menu_option).bind(EditorNode::SCENE_NEW_SCENE, false));
+	scene_tab_add->connect(SceneStringName(gui_input), callable_mp(this, &EditorSceneTabs::_scene_tab_add_input));
 
 	scene_tab_add_ph = memnew(Control);
 	scene_tab_add_ph->set_mouse_filter(Control::MOUSE_FILTER_IGNORE);

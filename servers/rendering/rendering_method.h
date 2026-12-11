@@ -304,6 +304,8 @@ public:
 
 	// HDDAGI
 	virtual void environment_set_hddagi(RID p_env, bool p_enable, int p_cascades, RSE::EnvironmentHDDAGICascadeFormat p_cascade_format, float p_min_cell_size, bool p_filter_probes, float p_bounce_feedback, bool p_read_sky, float p_energy, float p_normal_bias, float p_reflection_bias, float p_probe_bias, float p_occlusion_bias, bool p_filter_reflection, bool p_filter_ambient) = 0;
+	virtual void environment_set_hddagi_lighting(RID p_env, float p_diffuse_energy, float p_specular_energy, float p_sky_energy, float p_saturation, float p_bounce_saturation, float p_normal_weight, float p_last_cascade_fade) = 0;
+	virtual void environment_set_hddagi_filtering_and_quality(RID p_env, float p_probe_filter_strength, float p_reflection_roughness_threshold, float p_reflection_filter_strength, int p_frames_to_converge, int p_frames_to_update_light, int p_inactive_probe_frames) = 0;
 
 	virtual bool environment_get_hddagi_enabled(RID p_env) const = 0;
 	virtual int environment_get_hddagi_cascades(RID p_env) const = 0;

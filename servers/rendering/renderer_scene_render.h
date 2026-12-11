@@ -251,6 +251,8 @@ public:
 
 	// HDDAGI
 	void environment_set_hddagi(RID p_env, bool p_enable, int p_cascades, RSE::EnvironmentHDDAGICascadeFormat p_cascade_format, float p_min_cell_size, bool p_filter_probes, float p_bounce_feedback, bool p_read_sky, float p_energy, float p_normal_bias, float p_reflection_bias, float p_probe_bias, float p_occlusion_bias, bool p_filter_reflection, bool p_filter_ambient);
+	void environment_set_hddagi_lighting(RID p_env, float p_diffuse_energy, float p_specular_energy, float p_sky_energy, float p_saturation, float p_bounce_saturation, float p_normal_weight, float p_last_cascade_fade);
+	void environment_set_hddagi_filtering_and_quality(RID p_env, float p_probe_filter_strength, float p_reflection_roughness_threshold, float p_reflection_filter_strength, int p_frames_to_converge, int p_frames_to_update_light, int p_inactive_probe_frames);
 	bool environment_get_hddagi_enabled(RID p_env) const;
 	int environment_get_hddagi_cascades(RID p_env) const;
 	float environment_get_hddagi_min_cell_size(RID p_env) const;
@@ -265,6 +267,19 @@ public:
 	RSE::EnvironmentHDDAGICascadeFormat environment_get_hddagi_cascade_format(RID p_env) const;
 	bool environment_get_hddagi_filter_ambient(RID p_env) const;
 	bool environment_get_hddagi_filter_reflection(RID p_env) const;
+	float environment_get_hddagi_diffuse_energy(RID p_env) const;
+	float environment_get_hddagi_specular_energy(RID p_env) const;
+	float environment_get_hddagi_sky_energy(RID p_env) const;
+	float environment_get_hddagi_saturation(RID p_env) const;
+	float environment_get_hddagi_bounce_saturation(RID p_env) const;
+	float environment_get_hddagi_normal_weight(RID p_env) const;
+	float environment_get_hddagi_last_cascade_fade(RID p_env) const;
+	float environment_get_hddagi_probe_filter_strength(RID p_env) const;
+	float environment_get_hddagi_reflection_roughness_threshold(RID p_env) const;
+	float environment_get_hddagi_reflection_filter_strength(RID p_env) const;
+	int environment_get_hddagi_frames_to_converge_override(RID p_env) const;
+	int environment_get_hddagi_frames_to_update_light_override(RID p_env) const;
+	int environment_get_hddagi_inactive_probe_frames_override(RID p_env) const;
 
 	void environment_set_dynamic_gi_mode(RID p_env, RSE::EnvironmentDynamicGIMode p_mode);
 	RSE::EnvironmentDynamicGIMode environment_get_dynamic_gi_mode(RID p_env) const;

@@ -108,7 +108,9 @@ layout(push_constant, std430) uniform Params {
 	ivec3 world_offset;
 	uint sky_flags;
 
-	ivec3 scroll;
+	float probe_filter_strength;
+	float pad_int0;
+	float pad_int1;
 	float sky_energy;
 
 	vec3 sky_color_or_orientation;
@@ -168,7 +170,7 @@ uint rgbe_encode(vec3 rgb) {
 
 vec3 rgbe_decode(uint p_rgbe) {
 	vec4 rgbef = vec4((uvec4(p_rgbe) >> uvec4(0, 9, 18, 27)) & uvec4(0x1FF, 0x1FF, 0x1FF, 0x1F));
-	return rgbef.rgb * pow(2.0, rgbef.a - 15.0 - 9.0);
+	return rgbef.rgb * exp2(rgbef.a - 24.0);
 }
 
 #define FP_BITS 14
@@ -386,6 +388,14 @@ shared int probe_history_index;
 
 // MODE_PROCESS
 #endif
+
+#ifdef MODE_FILTER
+
+shared uint shared_neighbor_count;
+shared ivec3 shared_neighbor_tex_pos[6];
+shared float shared_neighbor_weight[6];
+
+#endif
 /*
 #if LIGHTPROBE_OCT_SIZE == 4
 const vec3 oct_directions[16]=vec3[](vec3( (-0.408248, -0.408248, -0.816497)), vec3( (-0.316228, -0.948683, 0)), vec3( (0.316228, -0.948683, 0)), vec3( (0.408248, -0.408248, -0.816497)), vec3( (-0.948683, -0.316228, 0)), vec3( (-0.408248, -0.408248, 0.816497)), vec3( (0.408248, -0.408248, 0.816497)), vec3( (0.948683, -0.316228, 0)), vec3( (-0.948683, 0.316228, 0)), vec3( (-0.408248, 0.408248, 0.816497)), vec3( (0.408248, 0.408248, 0.816497)), vec3( (0.948683, 0.316228, 0)), vec3( (-0.408248, 0.408248, -0.816497)), vec3( (-0.316228, 0.948683, 0)), vec3( (0.316228, 0.948683, 0)), vec3( (0.408248, 0.408248, -0.816497)));
@@ -533,8 +543,8 @@ void main() {
 		hit_cell = ivec3(uhit.xyz);
 		hit_cascade = int(uhit.w);
 		uint axis = (cache_entry >> 27) & 0x3;
-		if (bool((1 << axis) & params.motion_accum)) {
-			// There was motion in this axis, cache is no longer valid.
+		if ((!hit || hit_cascade != params.cascade) && bool((1u << axis) & params.motion_accum)) {
+			// Ray exited this cascade along a scrolled axis; cache is no longer valid.
 			cache_valid = false;
 			cache_invalidated_debug = vec3(0, 0, 4.0);
 		} else if (hit) {
@@ -566,13 +576,13 @@ void main() {
 		light = texelFetch(sampler3D(light_cascades, linear_sampler), spos, 0).rgb;
 	} else if (bool(params.sky_flags & SKY_FLAGS_MODE_SKY)) {
 		float sky_sign = bool(params.sky_flags & SKY_FLAGS_ORIENTATION_SIGN) ? 1.0 : -1.0;
-		vec4 sky_quat = vec4(params.sky_color_or_orientation, sky_sign * sqrt(1.0 - dot(params.sky_color_or_orientation, params.sky_color_or_orientation)));
+		vec4 sky_quat = vec4(params.sky_color_or_orientation, sky_sign * sqrt(max(0.0, 1.0 - dot(params.sky_color_or_orientation, params.sky_color_or_orientation))));
 		vec3 sky_dir = cross(sky_quat.xyz, ray_dir);
 		sky_dir = ray_dir + ((sky_dir * sky_quat.w) + cross(sky_quat.xyz, sky_dir)) * 2.0;
 #ifdef USE_OCTMAP_ARRAY
-		light = textureLod(sampler2DArray(sky_irradiance, linear_sampler_mipmaps), vec3(vec3_to_oct_with_border(sky_dir, params.sky_irradiance_border_size), 0.0), 2.0).rgb; // Use second mipmap because we don't usually throw a lot of rays, so this compensates.
+		light = textureLod(sampler2DArray(sky_irradiance, linear_sampler_mipmaps), vec3(vec3_to_oct_with_border(sky_dir, params.sky_irradiance_border_size), 0.0), 1.25).rgb;
 #else
-		light = textureLod(sampler2D(sky_irradiance, linear_sampler_mipmaps), vec3_to_oct_with_border(sky_dir, params.sky_irradiance_border_size), 2.0).rgb; // Use second mipmap because we don't usually throw a lot of rays, so this compensates.
+		light = textureLod(sampler2D(sky_irradiance, linear_sampler_mipmaps), vec3_to_oct_with_border(sky_dir, params.sky_irradiance_border_size), 1.25).rgb;
 #endif
 		light *= params.sky_energy;
 	} else if (bool(params.sky_flags & SKY_FLAGS_MODE_COLOR)) {
@@ -611,34 +621,33 @@ void main() {
 #endif
 
 	if (!cache_valid) {
-		cache_entry = CACHE_IS_VALID;
+		// Determine the side of the cascade box this ray exited through, needed for both sky misses and cross-cascade hits.
+		vec3 unit_pos = (ray_pos - cascades.data[params.cascade].offset) * cascades.data[params.cascade].to_cell;
+		bvec3 small_dir = lessThan(abs(ray_dir), vec3(1e-6));
+		vec3 safe_dir = mix(ray_dir, vec3(1e-6), small_dir);
+		vec3 t0 = -unit_pos / safe_dir;
+		vec3 t1 = (vec3(params.grid_size) - unit_pos) / safe_dir;
+		vec3 tmax = mix(max(t0, t1), vec3(1e20), small_dir);
+
+		uint axis;
+		float m;
+		if (tmax.x < tmax.y) {
+			axis = 0;
+			m = tmax.x;
+		} else {
+			axis = 1;
+			m = tmax.y;
+		}
+		if (tmax.z < m) {
+			axis = 2;
+		}
+
+		cache_entry = CACHE_IS_VALID | (axis << 27);
 		if (hit) {
-			// Determine the side of the cascade box this ray exited through, this is important for invalidation purposes.
-
-			vec3 unit_pos = ray_pos - cascades.data[params.cascade].offset;
-			unit_pos *= cascades.data[params.cascade].to_cell;
-
-			vec3 t0 = -unit_pos / ray_dir;
-			vec3 t1 = (vec3(params.grid_size) - unit_pos) / ray_dir;
-			vec3 tmax = max(t0, t1);
-
-			uint axis;
-			float m;
-			if (tmax.x < tmax.y) {
-				axis = 0;
-				m = tmax.x;
-			} else {
-				axis = 1;
-				m = tmax.y;
-			}
-			if (tmax.z < m) {
-				axis = 2;
-			}
-
 			uvec3 ucell = (uvec3(hit_cell) & uvec3(0xFF)) << uvec3(0, 8, 16);
-			cache_entry |= CACHE_IS_HIT | ucell.x | ucell.y | ucell.z | (uint(min(7, hit_cascade)) << 24) | (axis << 27);
+			cache_entry |= CACHE_IS_HIT | ucell.x | ucell.y | ucell.z | (uint(min(7, hit_cascade)) << 24);
 
-			uint region_version = imageLoad(region_versions, (hit_cell >> REGION_SIZE) + ivec3(0, hit_cascade * (params.grid_size.y / REGION_SIZE), 0)).r;
+			uint region_version = imageLoad(region_versions, (hit_cell / REGION_SIZE) + ivec3(0, hit_cascade * (params.grid_size.y / REGION_SIZE), 0)).r;
 
 			imageStore(ray_hit_cache_version, cache_texture_pos, uvec4(region_version));
 		}
@@ -781,54 +790,71 @@ void main() {
 	ivec3 probe_scroll_pos = modi(probe_world_pos, params.probe_axis_size);
 	ivec3 probe_base_pos = ivec3((probe_scroll_pos.xy + ivec2(0, probe_scroll_pos.z * params.probe_axis_size.y)), params.cascade);
 
-	bool geom_proximity = imageLoad(lightprobe_geometry_proximity, probe_base_pos).r > 0.5;
-	bool cam_visibility = imageLoad(lightprobe_camera_visibility, probe_base_pos).r > 0.5;
+	if (local_pos == ivec2(0)) {
+		uint ncount = 0u;
+		bool geom_proximity = imageLoad(lightprobe_geometry_proximity, probe_base_pos).r > 0.5;
+		bool cam_visibility = geom_proximity && (imageLoad(lightprobe_camera_visibility, probe_base_pos).r > 0.5);
+
+		if (cam_visibility && params.probe_filter_strength > 0.001) {
+			const ivec3 aniso_dir[6] = ivec3[](
+					ivec3(-1, 0, 0),
+					ivec3(1, 0, 0),
+					ivec3(0, -1, 0),
+					ivec3(0, 1, 0),
+					ivec3(0, 0, -1),
+					ivec3(0, 0, 1));
+
+			uint neighbour_visibility = imageLoad(lightprobe_neighbours, probe_base_pos).r;
+
+			for (int i = 0; i < 6; i++) {
+				float visibility = ((neighbour_visibility >> (i * 4)) & 0xF) / float(0xF);
+				if (visibility == 0.0) {
+					continue;
+				}
+
+				ivec3 neighbour_probe = probe_cell + aniso_dir[i];
+				if (any(lessThan(neighbour_probe, ivec3(0))) || any(greaterThanEqual(neighbour_probe, params.probe_axis_size))) {
+					continue;
+				}
+
+				ivec3 probe_world_pos2 = params.world_offset + neighbour_probe;
+				ivec3 probe_scroll_pos2 = modi(probe_world_pos2, params.probe_axis_size);
+				ivec3 probe_base_pos2 = ivec3((probe_scroll_pos2.xy + ivec2(0, probe_scroll_pos2.z * params.probe_axis_size.y)), params.cascade);
+
+				shared_neighbor_tex_pos[ncount] = ivec3(probe_base_pos2.xy * (LIGHTPROBE_OCT_SIZE + 2) + ivec2(1), probe_base_pos2.z);
+				shared_neighbor_weight[ncount] = visibility * params.probe_filter_strength;
+				ncount++;
+			}
+		}
+		shared_neighbor_count = ncount;
+	}
+
+	memoryBarrierShared();
+	barrier();
 
 	ivec3 probe_texture_pos = ivec3(probe_base_pos.xy * (LIGHTPROBE_OCT_SIZE + 2) + ivec2(1), probe_base_pos.z);
 	ivec3 probe_read_pos = probe_texture_pos + ivec3(local_pos, 0);
 
-	vec4 light;
-	light.rgb = rgbe_decode(imageLoad(lightprobe_src_diffuse_data, probe_read_pos).r);
-	light.a = 1.0;
+	uint raw_rgbe = imageLoad(lightprobe_src_diffuse_data, probe_read_pos).r;
+	uint light_rgbe;
 
-	if (geom_proximity && cam_visibility) {
-		// Only filter if there is geom proximity and probe is visible by camera.
+	if (shared_neighbor_count == 0u) {
+		light_rgbe = raw_rgbe;
+	} else {
+		vec4 light;
+		light.rgb = rgbe_decode(raw_rgbe);
+		light.a = 1.0;
 
-		const vec3 aniso_dir[6] = vec3[](
-				vec3(-1, 0, 0),
-				vec3(1, 0, 0),
-				vec3(0, -1, 0),
-				vec3(0, 1, 0),
-				vec3(0, 0, -1),
-				vec3(0, 0, 1));
-
-		uint neighbour_visibility = imageLoad(lightprobe_neighbours, probe_base_pos).r;
-
-		for (int i = 0; i < 6; i++) {
-			float visibility = ((neighbour_visibility >> (i * 4)) & 0xF) / float(0xF);
-			if (visibility == 0.0) {
-				continue; // un-neighboured
-			}
-
-			ivec3 neighbour_probe = probe_cell + ivec3(aniso_dir[i]);
-			if (any(lessThan(neighbour_probe, ivec3(0))) || any(greaterThanEqual(neighbour_probe, params.probe_axis_size))) {
-				continue; // Outside range.
-			}
-
-			ivec3 probe_world_pos2 = params.world_offset + neighbour_probe;
-			ivec3 probe_scroll_pos2 = modi(probe_world_pos2, params.probe_axis_size);
-			ivec3 probe_base_pos2 = ivec3((probe_scroll_pos2.xy + ivec2(0, probe_scroll_pos2.z * params.probe_axis_size.y)), params.cascade);
-
-			ivec3 probe_texture_pos2 = ivec3(probe_base_pos2.xy * (LIGHTPROBE_OCT_SIZE + 2) + ivec2(1), probe_base_pos2.z);
-			ivec3 probe_read_pos2 = probe_texture_pos2 + ivec3(local_pos, 0);
-
-			vec4 light2;
-			light2.rgb = rgbe_decode(imageLoad(lightprobe_src_diffuse_data, probe_read_pos2).r);
-			light2.a = 1.0;
-
-			light += light2 * 0.7 * visibility;
+		for (uint i = 0u; i < shared_neighbor_count; i++) {
+			ivec3 probe_read_pos2 = shared_neighbor_tex_pos[i] + ivec3(local_pos, 0);
+			float w = shared_neighbor_weight[i];
+			vec3 light2 = rgbe_decode(imageLoad(lightprobe_src_diffuse_data, probe_read_pos2).r);
+			light.rgb += light2 * w;
+			light.a += w;
 		}
+
 		light.rgb /= light.a;
+		light_rgbe = rgbe_encode(light.rgb);
 	}
 
 	ivec3 copy_to[4] = ivec3[](ivec3(-2, -2, -2), ivec3(-2, -2, -2), ivec3(-2, -2, -2), ivec3(-2, -2, -2));
@@ -859,8 +885,6 @@ void main() {
 	} else if (local_pos.x == LIGHTPROBE_OCT_SIZE - 1) {
 		copy_to[1] = probe_texture_pos + ivec3(local_pos.x + 1, LIGHTPROBE_OCT_SIZE - local_pos.y - 1, 0);
 	}
-
-	uint light_rgbe = rgbe_encode(light.rgb);
 
 	for (int i = 0; i < 4; i++) {
 		if (copy_to[i] == ivec3(-2, -2, -2)) {
@@ -912,7 +936,7 @@ void main() {
 	// Mark it
 
 	for (int i = 0; i < 8; i++) {
-		ivec3 probe = params.world_offset + region + ((ivec3(i) >> ivec3(1, 2, 4)) & ivec3(1));
+		ivec3 probe = params.world_offset + region + ((ivec3(i) >> ivec3(0, 1, 2)) & ivec3(1));
 		ivec3 probe_scroll_pos = modi(probe, params.probe_axis_size);
 		ivec3 probe_pos = ivec3((probe_scroll_pos.xy + ivec2(0, probe_scroll_pos.z * params.probe_axis_size.y)), params.cascade);
 

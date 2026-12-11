@@ -5,9 +5,10 @@ use std::path::{Path, PathBuf};
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-env-changed=GODOT_EXTENSION_API_JSON");
 
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
-    let project_dir = manifest_dir.parent().unwrap();
+    let project_dir = manifest_dir.parent().unwrap_or(&manifest_dir);
 
     let mut classes: HashMap<String, String> = HashMap::new();
     let mut class_files: HashMap<String, (PathBuf, String)> = HashMap::new();
@@ -26,6 +27,14 @@ fn main() {
     }
 
     let sorted_classes = topological_sort(&classes);
+
+    let mut method_hash_overrides = Vec::new();
+    if let Some(api_path) = find_extension_api_json(&manifest_dir) {
+        println!("cargo:rerun-if-changed={}", api_path.display());
+        if let Ok(api_json) = fs::read_to_string(&api_path) {
+            method_hash_overrides = extract_target_method_hashes(&api_json);
+        }
+    }
 
     let out_dir = env::var("OUT_DIR").unwrap();
     let dest_path = Path::new(&out_dir).join("auto_classes.rs");
@@ -46,6 +55,21 @@ fn main() {
         }
     }
 
+    if !method_hash_overrides.is_empty() {
+        code.push_str("const AUTO_METHOD_BIND_HASH_OVERRIDES: &[(&str, &str, i64)] = &[\n");
+        for (cls, method, hash) in &method_hash_overrides {
+            code.push_str(&format!("    ({:?}, {:?}, {}),\n", cls, method, hash));
+        }
+        code.push_str("];\n\n");
+    }
+
+    code.push_str("#[doc(hidden)]\n");
+    code.push_str("pub fn register_auto_method_hashes() {\n");
+    if !method_hash_overrides.is_empty() {
+        code.push_str("    crate::godot_ffi::set_method_bind_hash_overrides(AUTO_METHOD_BIND_HASH_OVERRIDES);\n");
+    }
+    code.push_str("}\n\n");
+
     code.push_str("#[doc(hidden)]\n");
     code.push_str("pub unsafe fn register_auto_docs() {\n");
     code.push_str(&doc_registrations);
@@ -58,6 +82,394 @@ fn main() {
     code.push_str(");\n");
 
     fs::write(&dest_path, code).expect("Failed to write auto_classes.rs");
+}
+
+fn find_extension_api_json(manifest_dir: &Path) -> Option<PathBuf> {
+    if let Some(env_path) = env::var_os("GODOT_EXTENSION_API_JSON") {
+        let p = PathBuf::from(env_path);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    for dir in manifest_dir.ancestors().take(5) {
+        let candidate = dir.join("extension_api.json");
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+fn target_methods_for_class(class_name: &str) -> Option<&'static [&'static str]> {
+    match class_name {
+        "Engine" => Some(&["is_editor_hint", "get_physics_frames"]),
+        "Object" => Some(&["is_class"]),
+        "Node" => Some(&[
+            "set_process",
+            "set_physics_process",
+            "get_process_delta_time",
+            "get_physics_process_delta_time",
+            "is_inside_tree",
+            "get_parent",
+            "get_owner",
+            "set_owner",
+            "move_child",
+            "get_index",
+            "set_process_mode",
+            "queue_free",
+            "add_child",
+            "remove_child",
+            "reparent",
+            "get_tree",
+            "get_child_count",
+            "get_child",
+        ]),
+        "SceneTree" => Some(&["get_current_scene"]),
+        "CollisionShape3D" => Some(&["get_shape"]),
+        "CollisionObject3D" => Some(&["shape_find_owner", "shape_owner_get_owner"]),
+        "RigidBody3D" => Some(&[
+            "set_center_of_mass_mode",
+            "set_gravity_scale",
+            "get_gravity_scale",
+            "set_freeze_enabled",
+            "set_freeze_mode",
+            "set_linear_velocity",
+            "get_linear_velocity",
+            "set_angular_velocity",
+            "get_angular_velocity",
+            "set_use_custom_integrator",
+            "is_using_custom_integrator",
+            "is_lock_rotation_enabled",
+            "set_lock_rotation_enabled",
+            "set_max_contacts_reported",
+            "set_contact_monitor",
+            "set_mass",
+            "get_mass",
+            "set_center_of_mass",
+            "get_center_of_mass",
+            "apply_central_impulse",
+            "apply_torque_impulse",
+        ]),
+        "Node3D" => Some(&[
+            "get_global_transform",
+            "set_global_transform",
+            "get_global_position",
+            "set_global_position",
+            "get_transform",
+            "set_transform",
+            "set_notify_transform",
+            "get_rotation",
+            "set_rotation",
+            "get_rotation_degrees",
+            "set_rotation_degrees",
+            "set_scale",
+        ]),
+        "PhysicsDirectBodyState3D" => Some(&[
+            "get_contact_count",
+            "get_contact_local_shape",
+            "get_contact_impulse",
+            "get_contact_local_normal",
+            "get_contact_local_position",
+            "get_contact_collider_position",
+            "get_contact_collider_velocity_at_position",
+            "get_contact_collider_object",
+            "get_linear_velocity",
+            "set_linear_velocity",
+            "get_angular_velocity",
+            "set_angular_velocity",
+            "get_transform",
+            "set_transform",
+            "get_total_gravity",
+            "apply_central_impulse",
+            "apply_central_force",
+            "apply_torque",
+            "get_inverse_mass",
+            "get_inverse_inertia_tensor",
+            "get_step",
+        ]),
+        _ => None,
+    }
+}
+
+fn json_skip_ws(bytes: &[u8], mut pos: usize) -> usize {
+    while pos < bytes.len() && bytes[pos].is_ascii_whitespace() {
+        pos += 1;
+    }
+    pos
+}
+
+fn json_read_string(bytes: &[u8], pos: usize) -> Option<(String, usize)> {
+    if pos >= bytes.len() || bytes[pos] != b'"' {
+        return None;
+    }
+    let mut i = pos + 1;
+    let mut out = Vec::new();
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b == b'"' {
+            return Some((String::from_utf8_lossy(&out).into_owned(), i + 1));
+        }
+        if b == b'\\' && i + 1 < bytes.len() {
+            let esc = bytes[i + 1];
+            match esc {
+                b'"' | b'\\' | b'/' => {
+                    out.push(esc);
+                    i += 2;
+                }
+                b'n' => {
+                    out.push(b'\n');
+                    i += 2;
+                }
+                b'r' => {
+                    out.push(b'\r');
+                    i += 2;
+                }
+                b't' => {
+                    out.push(b'\t');
+                    i += 2;
+                }
+                _ => {
+                    out.push(esc);
+                    i += 2;
+                }
+            }
+        } else {
+            out.push(b);
+            i += 1;
+        }
+    }
+    None
+}
+
+fn json_skip_value(bytes: &[u8], pos: usize) -> Option<usize> {
+    let mut i = json_skip_ws(bytes, pos);
+    if i >= bytes.len() {
+        return None;
+    }
+    match bytes[i] {
+        b'"' => json_read_string(bytes, i).map(|(_, next)| next),
+        b'{' | b'[' => {
+            let mut depth = 0usize;
+            while i < bytes.len() {
+                match bytes[i] {
+                    b'"' => {
+                        let (_, next) = json_read_string(bytes, i)?;
+                        i = next;
+                        continue;
+                    }
+                    b'{' | b'[' => depth += 1,
+                    b'}' | b']' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            return Some(i + 1);
+                        }
+                    }
+                    _ => {}
+                }
+                i += 1;
+            }
+            None
+        }
+        _ => {
+            while i < bytes.len()
+                && !matches!(bytes[i], b',' | b'}' | b']')
+                && !bytes[i].is_ascii_whitespace()
+            {
+                i += 1;
+            }
+            Some(i)
+        }
+    }
+}
+
+fn json_read_i64(bytes: &[u8], pos: usize) -> Option<(i64, usize)> {
+    let start = json_skip_ws(bytes, pos);
+    let mut end = start;
+    if end < bytes.len() && bytes[end] == b'-' {
+        end += 1;
+    }
+    while end < bytes.len() && bytes[end].is_ascii_digit() {
+        end += 1;
+    }
+    if end == start {
+        return None;
+    }
+    let val = std::str::from_utf8(&bytes[start..end]).ok()?.parse::<i64>().ok()?;
+    Some((val, end))
+}
+
+fn extract_target_method_hashes(api_json: &str) -> Vec<(String, String, i64)> {
+    let bytes = api_json.as_bytes();
+    let mut pos = json_skip_ws(bytes, 0);
+    if pos >= bytes.len() || bytes[pos] != b'{' {
+        return Vec::new();
+    }
+    pos += 1;
+
+    // Locate the top-level `"classes"` array
+    let mut classes_arr_start = None;
+    loop {
+        pos = json_skip_ws(bytes, pos);
+        if pos >= bytes.len() || bytes[pos] == b'}' {
+            break;
+        }
+        if bytes[pos] == b',' {
+            pos += 1;
+            continue;
+        }
+        let Some((key, after_key)) = json_read_string(bytes, pos) else {
+            break;
+        };
+        pos = json_skip_ws(bytes, after_key);
+        if pos >= bytes.len() || bytes[pos] != b':' {
+            break;
+        }
+        pos = json_skip_ws(bytes, pos + 1);
+        if key == "classes" && pos < bytes.len() && bytes[pos] == b'[' {
+            classes_arr_start = Some(pos);
+            break;
+        }
+        let Some(next) = json_skip_value(bytes, pos) else {
+            break;
+        };
+        pos = next;
+    }
+
+    let Some(mut i) = classes_arr_start else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    i += 1; // skip '['
+
+    loop {
+        i = json_skip_ws(bytes, i);
+        if i >= bytes.len() || bytes[i] == b']' {
+            break;
+        }
+        if bytes[i] == b',' {
+            i += 1;
+            continue;
+        }
+        if bytes[i] != b'{' {
+            let Some(next) = json_skip_value(bytes, i) else { break };
+            i = next;
+            continue;
+        }
+
+        i += 1; // enter class object
+        let mut class_name: Option<String> = None;
+        let mut pending_methods: Vec<(String, i64)> = Vec::new();
+
+        loop {
+            i = json_skip_ws(bytes, i);
+            if i >= bytes.len() || bytes[i] == b'}' {
+                if i < bytes.len() {
+                    i += 1;
+                }
+                break;
+            }
+            if bytes[i] == b',' {
+                i += 1;
+                continue;
+            }
+            let Some((field, after_field)) = json_read_string(bytes, i) else {
+                break;
+            };
+            i = json_skip_ws(bytes, after_field);
+            if i >= bytes.len() || bytes[i] != b':' {
+                break;
+            }
+            i = json_skip_ws(bytes, i + 1);
+
+            if field == "name" {
+                if let Some((val, next)) = json_read_string(bytes, i) {
+                    class_name = Some(val);
+                    i = next;
+                    continue;
+                }
+            } else if field == "methods" && i < bytes.len() && bytes[i] == b'[' {
+                let wanted_target = class_name.as_deref().and_then(target_methods_for_class);
+                if wanted_target.is_some() || class_name.is_none() {
+                    i += 1;
+                    loop {
+                        i = json_skip_ws(bytes, i);
+                        if i >= bytes.len() || bytes[i] == b']' {
+                            if i < bytes.len() {
+                                i += 1;
+                            }
+                            break;
+                        }
+                        if bytes[i] == b',' {
+                            i += 1;
+                            continue;
+                        }
+                        if bytes[i] != b'{' {
+                            let Some(next) = json_skip_value(bytes, i) else { break };
+                            i = next;
+                            continue;
+                        }
+                        i += 1;
+                        let mut method_name: Option<String> = None;
+                        let mut method_hash: Option<i64> = None;
+                        loop {
+                            i = json_skip_ws(bytes, i);
+                            if i >= bytes.len() || bytes[i] == b'}' {
+                                if i < bytes.len() {
+                                    i += 1;
+                                }
+                                break;
+                            }
+                            if bytes[i] == b',' {
+                                i += 1;
+                                continue;
+                            }
+                            let Some((mf, after_mf)) = json_read_string(bytes, i) else {
+                                break;
+                            };
+                            i = json_skip_ws(bytes, after_mf);
+                            if i >= bytes.len() || bytes[i] != b':' {
+                                break;
+                            }
+                            i = json_skip_ws(bytes, i + 1);
+                            if mf == "name" {
+                                if let Some((v, next)) = json_read_string(bytes, i) {
+                                    method_name = Some(v);
+                                    i = next;
+                                    continue;
+                                }
+                            } else if mf == "hash" {
+                                if let Some((h, next)) = json_read_i64(bytes, i) {
+                                    method_hash = Some(h);
+                                    i = next;
+                                    continue;
+                                }
+                            }
+                            let Some(next) = json_skip_value(bytes, i) else { break };
+                            i = next;
+                        }
+                        if let (Some(mn), Some(mh)) = (method_name, method_hash) {
+                            pending_methods.push((mn, mh));
+                        }
+                    }
+                    continue;
+                }
+            }
+            let Some(next) = json_skip_value(bytes, i) else { break };
+            i = next;
+        }
+
+        if let Some(cls) = class_name {
+            if let Some(wanted) = target_methods_for_class(&cls) {
+                for (mn, mh) in pending_methods {
+                    if wanted.contains(&mn.as_str()) {
+                        out.push((cls.clone(), mn, mh));
+                    }
+                }
+            }
+        }
+    }
+
+    out
 }
 
 fn extract_godot_class_name(content: &str) -> Option<String> {
@@ -73,7 +485,7 @@ fn extract_godot_class_name(content: &str) -> Option<String> {
                         .chars()
                         .take_while(|c| c.is_alphanumeric() || *c == '_')
                         .collect();
-                    if !class_name.is_empty() {
+                    if !class_name.is_empty() && class_name != "__DefaultSentinel" && class_name != "DummyClass" {
                         return Some(class_name);
                     }
                 }

@@ -481,6 +481,20 @@ void Dictionary::assign(const Dictionary &p_dictionary) {
 	} else if (typed_key.type == Variant::OBJECT || typed_key_source.type == Variant::OBJECT) {
 		ERR_FAIL_MSG(vformat(R"(Cannot assign contents of "Dictionary[%s, %s]" to "Dictionary[%s, %s]".)", Variant::get_type_name(typed_key_source.type), Variant::get_type_name(typed_value_source.type),
 				Variant::get_type_name(typed_key.type), Variant::get_type_name(typed_value.type)));
+	} else if (!typed_key.is_nested() && typed_key_source.type == typed_key.type && (typed_key.type == Variant::ARRAY || typed_key.type == Variant::DICTIONARY)) {
+		int i = 0;
+		for (const KeyValue<Variant, Variant> &E : p_dictionary._p->variant_map) {
+			key_data[i++] = E.key;
+		}
+	} else if (typed_key.is_nested() && (typed_key_source.type == Variant::NIL || typed_key_source.type == typed_key.type)) {
+		int i = 0;
+		for (const KeyValue<Variant, Variant> &E : p_dictionary._p->variant_map) {
+			Variant key = E.key;
+			if (!typed_key.validate(key, "assign")) {
+				ERR_FAIL_MSG(vformat(R"(Unable to convert key from "%s" to "%s".)", Variant::get_type_name(E.key.get_type()), Variant::get_type_name(typed_key.type)));
+			}
+			key_data[i++] = key;
+		}
 	} else if (typed_key_source.type == Variant::NIL && typed_key.type != Variant::OBJECT) {
 		// From variants to primitives.
 		int i = 0;
@@ -534,6 +548,20 @@ void Dictionary::assign(const Dictionary &p_dictionary) {
 	} else if (typed_value.type == Variant::OBJECT || typed_value_source.type == Variant::OBJECT) {
 		ERR_FAIL_MSG(vformat(R"(Cannot assign contents of "Dictionary[%s, %s]" to "Dictionary[%s, %s]".)", Variant::get_type_name(typed_key_source.type), Variant::get_type_name(typed_value_source.type),
 				Variant::get_type_name(typed_key.type), Variant::get_type_name(typed_value.type)));
+	} else if (!typed_value.is_nested() && typed_value_source.type == typed_value.type && (typed_value.type == Variant::ARRAY || typed_value.type == Variant::DICTIONARY)) {
+		int i = 0;
+		for (const KeyValue<Variant, Variant> &E : p_dictionary._p->variant_map) {
+			value_data[i++] = E.value;
+		}
+	} else if (typed_value.is_nested() && (typed_value_source.type == Variant::NIL || typed_value_source.type == typed_value.type)) {
+		int i = 0;
+		for (const KeyValue<Variant, Variant> &E : p_dictionary._p->variant_map) {
+			Variant value = E.value;
+			if (!typed_value.validate(value, "assign")) {
+				ERR_FAIL_MSG(vformat(R"(Unable to convert value at key "%s" from "%s" to "%s".)", key_data[i], Variant::get_type_name(E.value.get_type()), Variant::get_type_name(typed_value.type)));
+			}
+			value_data[i++] = value;
+		}
 	} else if (typed_value_source.type == Variant::NIL && typed_value.type != Variant::OBJECT) {
 		// From variants to primitives.
 		int i = 0;
@@ -828,6 +856,13 @@ void Dictionary::operator=(const Dictionary &p_dictionary) {
 
 const void *Dictionary::id() const {
 	return _p;
+}
+
+Dictionary::Dictionary(const Dictionary &p_base, const ContainerType &p_key_type, const ContainerType &p_value_type) {
+	_p = memnew(DictionaryPrivate);
+	_p->refcount.init();
+	set_typed(p_key_type, p_value_type);
+	assign(p_base);
 }
 
 Dictionary::Dictionary(const Dictionary &p_base, uint32_t p_key_type, const StringName &p_key_class_name, const Variant &p_key_script, uint32_t p_value_type, const StringName &p_value_class_name, const Variant &p_value_script) {

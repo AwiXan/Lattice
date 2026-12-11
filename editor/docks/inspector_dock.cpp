@@ -42,6 +42,7 @@
 #include "editor/editor_undo_redo_manager.h"
 #include "editor/gui/editor_file_dialog.h"
 #include "editor/gui/editor_object_selector.h"
+#include "editor/inspector/multi_node_edit.h"
 #include "editor/script/script_editor_plugin.h"
 #include "editor/settings/editor_command_palette.h"
 #include "editor/settings/editor_settings.h"
@@ -104,7 +105,8 @@ void InspectorDock::_menu_option_confirm(int p_option, bool p_confirmed) {
 		case OBJECT_REQUEST_HELP: {
 			if (current) {
 				EditorNode::get_singleton()->get_editor_main_screen()->select(EditorMainScreen::EDITOR_SCRIPT);
-				emit_signal(SNAME("request_help"), current->get_class());
+				const MultiNodeEdit *mne = Object::cast_to<MultiNodeEdit>(current);
+				emit_signal(SNAME("request_help"), mne ? String(mne->get_edited_class_name()) : current->get_class());
 			}
 		} break;
 
@@ -561,11 +563,12 @@ void InspectorDock::update(Object *p_object) {
 	const bool is_resource = is_object && p_object->is_class("Resource");
 	const bool is_text_file = is_object && p_object->is_class("TextFile");
 	const bool is_node = is_object && p_object->is_class("Node");
+	const bool is_multi_node = is_object && Object::cast_to<MultiNodeEdit>(p_object) != nullptr;
 
 	object_menu->set_disabled(!is_object || is_text_file);
 	search->set_editable(is_object && !is_text_file);
 	resource_save_button->set_disabled(!is_resource || is_text_file);
-	open_docs_button->set_disabled(is_text_file || (!is_resource && !is_node));
+	open_docs_button->set_disabled(is_text_file || (!is_resource && !is_node && !is_multi_node));
 
 	PopupMenu *resource_extra_popup = resource_extra_button->get_popup();
 	resource_extra_popup->set_item_disabled(resource_extra_popup->get_item_index(RESOURCE_COPY), !is_resource || is_text_file);

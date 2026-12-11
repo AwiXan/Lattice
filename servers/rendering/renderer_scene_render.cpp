@@ -683,6 +683,14 @@ void RendererSceneRender::environment_set_hddagi(RID p_env, bool p_enable, int p
 	environment_storage.environment_set_hddagi(p_env, p_enable, p_cascades, p_cascade_format, p_min_cell_size, p_filter_probes, p_bounce_feedback, p_read_sky, p_energy, p_normal_bias, p_reflection_bias, p_probe_bias, p_occlusion_bias, p_filter_reflection, p_filter_ambient);
 }
 
+void RendererSceneRender::environment_set_hddagi_lighting(RID p_env, float p_diffuse_energy, float p_specular_energy, float p_sky_energy, float p_saturation, float p_bounce_saturation, float p_normal_weight, float p_last_cascade_fade) {
+	environment_storage.environment_set_hddagi_lighting(p_env, p_diffuse_energy, p_specular_energy, p_sky_energy, p_saturation, p_bounce_saturation, p_normal_weight, p_last_cascade_fade);
+}
+
+void RendererSceneRender::environment_set_hddagi_filtering_and_quality(RID p_env, float p_probe_filter_strength, float p_reflection_roughness_threshold, float p_reflection_filter_strength, int p_frames_to_converge, int p_frames_to_update_light, int p_inactive_probe_frames) {
+	environment_storage.environment_set_hddagi_filtering_and_quality(p_env, p_probe_filter_strength, p_reflection_roughness_threshold, p_reflection_filter_strength, p_frames_to_converge, p_frames_to_update_light, p_inactive_probe_frames);
+}
+
 bool RendererSceneRender::environment_get_hddagi_enabled(RID p_env) const {
 	return environment_storage.environment_get_hddagi_enabled(p_env);
 }
@@ -737,6 +745,58 @@ float RendererSceneRender::environment_get_hddagi_occlusion_bias(RID p_env) cons
 
 RSE::EnvironmentHDDAGICascadeFormat RendererSceneRender::environment_get_hddagi_cascade_format(RID p_env) const {
 	return environment_storage.environment_get_hddagi_cascade_format(p_env);
+}
+
+float RendererSceneRender::environment_get_hddagi_diffuse_energy(RID p_env) const {
+	return environment_storage.environment_get_hddagi_diffuse_energy(p_env);
+}
+
+float RendererSceneRender::environment_get_hddagi_specular_energy(RID p_env) const {
+	return environment_storage.environment_get_hddagi_specular_energy(p_env);
+}
+
+float RendererSceneRender::environment_get_hddagi_sky_energy(RID p_env) const {
+	return environment_storage.environment_get_hddagi_sky_energy(p_env);
+}
+
+float RendererSceneRender::environment_get_hddagi_saturation(RID p_env) const {
+	return environment_storage.environment_get_hddagi_saturation(p_env);
+}
+
+float RendererSceneRender::environment_get_hddagi_bounce_saturation(RID p_env) const {
+	return environment_storage.environment_get_hddagi_bounce_saturation(p_env);
+}
+
+float RendererSceneRender::environment_get_hddagi_normal_weight(RID p_env) const {
+	return environment_storage.environment_get_hddagi_normal_weight(p_env);
+}
+
+float RendererSceneRender::environment_get_hddagi_last_cascade_fade(RID p_env) const {
+	return environment_storage.environment_get_hddagi_last_cascade_fade(p_env);
+}
+
+float RendererSceneRender::environment_get_hddagi_probe_filter_strength(RID p_env) const {
+	return environment_storage.environment_get_hddagi_probe_filter_strength(p_env);
+}
+
+float RendererSceneRender::environment_get_hddagi_reflection_roughness_threshold(RID p_env) const {
+	return environment_storage.environment_get_hddagi_reflection_roughness_threshold(p_env);
+}
+
+float RendererSceneRender::environment_get_hddagi_reflection_filter_strength(RID p_env) const {
+	return environment_storage.environment_get_hddagi_reflection_filter_strength(p_env);
+}
+
+int RendererSceneRender::environment_get_hddagi_frames_to_converge_override(RID p_env) const {
+	return environment_storage.environment_get_hddagi_frames_to_converge_override(p_env);
+}
+
+int RendererSceneRender::environment_get_hddagi_frames_to_update_light_override(RID p_env) const {
+	return environment_storage.environment_get_hddagi_frames_to_update_light_override(p_env);
+}
+
+int RendererSceneRender::environment_get_hddagi_inactive_probe_frames_override(RID p_env) const {
+	return environment_storage.environment_get_hddagi_inactive_probe_frames_override(p_env);
 }
 
 void RendererSceneRender::environment_set_dynamic_gi_mode(RID p_env, RSE::EnvironmentDynamicGIMode p_mode) {

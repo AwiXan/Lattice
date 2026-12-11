@@ -31,6 +31,7 @@
 #pragma once
 
 #include "editor/gui/editor_button_mirror.h"
+#include "editor/inspector/multi_node_edit.h"
 #include "scene/gui/box_container.h"
 
 class EditorInspector;
@@ -68,6 +69,7 @@ class EditorDocumentInspector : public VBoxContainer {
 	// What is on screen, so that looking does not mean rebuilding.
 	ObjectID shown;
 	uint64_t last_reshown = 0;
+	Ref<MultiNodeEdit> fallback_multi_edit;
 
 	void _update();
 	void _activate();

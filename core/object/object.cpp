@@ -2168,6 +2168,8 @@ void Object::set_instance_binding(void *p_token, void *p_binding, const GDExtens
 	if (_instance_bindings == nullptr) {
 		_instance_bindings = (InstanceBinding *)memalloc(sizeof(InstanceBinding));
 		_instance_binding_count = 1;
+	} else if (_instance_binding_count == 0) {
+		_instance_binding_count = 1;
 	}
 	_instance_bindings[0].binding = p_binding;
 	_instance_bindings[0].free_callback = p_callbacks->free_callback;

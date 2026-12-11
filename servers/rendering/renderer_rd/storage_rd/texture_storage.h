@@ -434,6 +434,16 @@ private:
 		RID framebuffer_uniform_set;
 		RID backbuffer_uniform_set;
 
+		struct ClipBuffer {
+			RID texture;
+			RID fb;
+			RID mipmap0;
+			Vector<RID> mipmaps;
+			RID base_uniform_set;
+			RID composite_uniform_set;
+		};
+		Vector<ClipBuffer> clip_buffers; // Depth >= 2 offscreen targets (index = depth - 2), allocated on demand.
+
 		RID sdf_buffer_write;
 		RID sdf_buffer_write_fb;
 		RID sdf_buffer_process[2];
@@ -506,7 +516,12 @@ private:
 
 	void _clear_render_target(RenderTarget *rt);
 	void _update_render_target(RenderTarget *rt);
+	void _create_backbuffer_resources(RenderTarget *rt, RID &r_texture, RID &r_fb, RID &r_mipmap0, Vector<RID> &r_mipmaps, const String &p_label);
 	void _create_render_target_backbuffer(RenderTarget *rt);
+	bool _get_clip_buffer_target(RenderTarget *rt, uint32_t p_depth, RID &r_texture, RID &r_fb, RID &r_mipmap0, Vector<RID> *&r_mipmaps, bool p_create);
+	void _copy_buffer_rect(RenderTarget *rt, RID p_src_tex, RID p_dst_fb, RID p_dst_mip0, Vector<RID> &p_dst_mipmaps, const Rect2i &p_region, bool p_gen_mipmaps, bool p_alpha_to_one, RID p_blur_transparent_src = RID());
+	void _clear_buffer_rect(RenderTarget *rt, RID p_dst_mip0, const Rect2i &p_region, const Color &p_color);
+	void _gen_buffer_mipmaps(RenderTarget *rt, RID p_mip0, Vector<RID> &p_mipmaps, const Rect2i &p_region);
 	void _render_target_allocate_sdf(RenderTarget *rt);
 	void _render_target_clear_sdf(RenderTarget *rt);
 	Rect2i _render_target_get_sdf_rect(const RenderTarget *rt) const;
@@ -885,6 +900,10 @@ public:
 	void render_target_gen_back_buffer_mipmaps(RID p_render_target, const Rect2i &p_region);
 	RID render_target_get_back_buffer_uniform_set(RID p_render_target, RID p_base_shader);
 
+	void render_target_copy_to_clip_buffer(RID p_render_target, uint32_t p_src_depth, uint32_t p_dst_depth, const Rect2i &p_region, bool p_gen_mipmaps, bool p_alpha_to_one);
+	void render_target_clear_clip_buffer(RID p_render_target, uint32_t p_depth, const Rect2i &p_region, const Color &p_color);
+	void render_target_gen_clip_buffer_mipmaps(RID p_render_target, uint32_t p_depth, const Rect2i &p_region);
+
 	virtual void render_target_request_clear(RID p_render_target, const Color &p_clear_color) override;
 	virtual bool render_target_is_clear_requested(RID p_render_target) override;
 	virtual Color render_target_get_clear_request_color(RID p_render_target) override;
@@ -940,6 +959,11 @@ public:
 
 	void render_target_set_framebuffer_uniform_set(RID p_render_target, RID p_uniform_set);
 	void render_target_set_backbuffer_uniform_set(RID p_render_target, RID p_uniform_set);
+
+	RID render_target_get_rd_clip_framebuffer(RID p_render_target, uint32_t p_depth);
+	RID render_target_get_rd_clip_texture(RID p_render_target, uint32_t p_depth);
+	RID render_target_get_clip_uniform_set(RID p_render_target, uint32_t p_target_depth, uint32_t p_sample_depth);
+	void render_target_set_clip_uniform_set(RID p_render_target, uint32_t p_target_depth, uint32_t p_sample_depth, RID p_uniform_set);
 
 	static RD::DataFormat render_target_get_color_format(bool p_use_hdr, bool p_srgb);
 	static uint32_t render_target_get_color_usage_bits(bool p_msaa);

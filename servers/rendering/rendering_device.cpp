@@ -4004,7 +4004,8 @@ RID RenderingDevice::vertex_array_create(uint32_t p_vertex_count, VertexFormatID
 
 			if (atf.frequency == VERTEX_FREQUENCY_VERTEX) {
 				// Validate size for regular drawing.
-				uint64_t total_size = uint64_t(atf.stride) * (p_vertex_count - 1) + atf.offset + element_size;
+				uint64_t vertex_span = (p_vertex_count > 0) ? uint64_t(atf.stride) * (p_vertex_count - 1) : 0;
+				uint64_t total_size = vertex_span + atf.offset + element_size;
 				ERR_FAIL_COND_V_MSG(total_size > buffer->size, RID(),
 						vformat("Vertex attribute (%d) will read past the end of the buffer.", atf.location));
 

@@ -566,6 +566,12 @@ void EditorProperty::_notification(int p_what) {
 				color.a = 0.5;
 			}
 
+			if (draw_mixed && label.length() > 0) {
+				Color mixed_bar = theme_cache.warning_color;
+				mixed_bar.a = 0.75;
+				draw_rect(Rect2(rtl ? size.width - 2 * EDSCALE : 0, 2 * EDSCALE, 2 * EDSCALE, MAX(0.0, size.height - 4 * EDSCALE)), mixed_bar);
+			}
+
 			int ofs = theme_cache.font_offset;
 			int text_limit = text_size - ofs;
 			int padding = theme_cache.padding;
@@ -835,9 +841,11 @@ Variant EditorProperty::get_edited_property_display_value() const {
 	if (!control) {
 		MultiNodeEdit *multi = Object::cast_to<MultiNodeEdit>(object);
 		if (multi) {
-			Node *root = EditorNode::get_singleton()->get_edited_scene();
-			NodePath np = multi->get_node(0);
-			control = Object::cast_to<Control>(root->get_node_or_null(np));
+			Node *root = multi->get_scene_root();
+			if (root) {
+				NodePath np = multi->get_node(0);
+				control = Object::cast_to<Control>(root->get_node_or_null(np));
+			}
 		}
 	}
 
@@ -904,6 +912,9 @@ Variant EditorPropertyRevert::get_property_revert_value(Object *p_object, const 
 }
 
 bool EditorPropertyRevert::can_property_revert(Object *p_object, const StringName &p_property, const Variant *p_custom_current_value) {
+	if (const MultiNodeEdit *mne = Object::cast_to<MultiNodeEdit>(p_object)) {
+		return mne->any_node_can_revert(p_property);
+	}
 	bool is_valid_revert = false;
 	Variant revert_value = EditorPropertyRevert::get_property_revert_value(p_object, p_property, &is_valid_revert);
 	if (!is_valid_revert) {
@@ -984,11 +995,17 @@ void EditorProperty::update_editor_property_status() {
 		}
 	}
 
-	if (new_can_revert != can_revert || new_pinned != pinned || new_checked != checked || new_warning != draw_prop_warning) {
+	bool new_mixed = false;
+	if (const MultiNodeEdit *mne = Object::cast_to<MultiNodeEdit>(object)) {
+		new_mixed = mne->is_property_mixed(_get_revert_property());
+	}
+
+	if (new_can_revert != can_revert || new_pinned != pinned || new_checked != checked || new_warning != draw_prop_warning || new_mixed != draw_mixed) {
 		if (new_can_revert != can_revert) {
 			emit_signal(SNAME("property_can_revert_changed"), property, new_can_revert);
 		}
 		draw_prop_warning = new_warning;
+		draw_mixed = new_mixed;
 		can_revert = new_can_revert;
 		pinned = new_pinned;
 		checked = new_checked;
@@ -1237,6 +1254,13 @@ void EditorProperty::gui_input(const Ref<InputEvent> &p_event) {
 		if (revert_rect.has_point(mpos)) {
 			accept_event();
 			get_viewport()->gui_release_focus();
+			if (MultiNodeEdit *mne = Object::cast_to<MultiNodeEdit>(object)) {
+				mne->revert_property(_get_revert_property());
+				update_property();
+				update_editor_property_status();
+				update_cache();
+				return;
+			}
 			bool is_valid_revert = false;
 			Variant revert_value = EditorPropertyRevert::get_property_revert_value(object, property, &is_valid_revert);
 			ERR_FAIL_COND(!is_valid_revert);
@@ -1246,7 +1270,7 @@ void EditorProperty::gui_input(const Ref<InputEvent> &p_event) {
 
 		if (check_rect.has_point(mpos)) {
 			accept_event();
-			if (!checked && Object::cast_to<Control>(object) && property_path.begins_with("theme_override_")) {
+			if (!checked && (Object::cast_to<Control>(object) || Object::cast_to<MultiNodeEdit>(object)) && property_path.begins_with("theme_override_")) {
 				List<PropertyInfo> pinfo;
 				object->get_property_list(&pinfo);
 				for (const PropertyInfo &E : pinfo) {
@@ -1274,7 +1298,7 @@ void EditorProperty::gui_input(const Ref<InputEvent> &p_event) {
 void EditorProperty::_accessibility_action_click(const Variant &p_data) {
 	select();
 	if (checkable) {
-		if (!checked && Object::cast_to<Control>(object) && property_path.begins_with("theme_override_")) {
+		if (!checked && (Object::cast_to<Control>(object) || Object::cast_to<MultiNodeEdit>(object)) && property_path.begins_with("theme_override_")) {
 			List<PropertyInfo> pinfo;
 			object->get_property_list(&pinfo);
 			for (const PropertyInfo &E : pinfo) {
@@ -1519,10 +1543,22 @@ Control *EditorProperty::make_custom_tooltip(const String &p_text) const {
 	String symbol;
 	String prologue;
 
+	if (const MultiNodeEdit *mne = Object::cast_to<MultiNodeEdit>(object)) {
+		if (draw_mixed) {
+			if (!prologue.is_empty()) {
+				prologue += '\n';
+			}
+			prologue += vformat(TTR("[b]Multiple values[/b] across %d selected nodes (editing overwrites all)."), mne->get_node_count());
+		}
+	}
+
 	if (object->has_method("_get_property_warning")) {
 		const String custom_warning = object->call("_get_property_warning", property);
 		if (!custom_warning.is_empty()) {
-			prologue = "[b][color=" + theme_cache.warning_color.to_html(false) + "]" + custom_warning + "[/color][/b]";
+			if (!prologue.is_empty()) {
+				prologue += '\n';
+			}
+			prologue += "[b][color=" + theme_cache.warning_color.to_html(false) + "]" + custom_warning + "[/color][/b]";
 		}
 	}
 
@@ -4147,7 +4183,8 @@ bool EditorInspector::_is_property_disabled_by_feature_profile(const StringName 
 		return false;
 	}
 
-	StringName class_name = object->get_class();
+	const MultiNodeEdit *mne = Object::cast_to<MultiNodeEdit>(object);
+	StringName class_name = mne ? mne->get_edited_class_name() : object->get_class_name();
 
 	while (class_name != StringName()) {
 		if (profile->is_class_property_disabled(class_name, p_property)) {
@@ -4789,7 +4826,8 @@ void EditorInspector::update_tree() {
 
 			// Small hack for theme_overrides. They are listed under Control, but come from another class.
 			if ((classname == "Control" || classname == "Window") && p.name.begins_with("theme_override_")) {
-				classname = get_edited_object()->get_class();
+				const MultiNodeEdit *mne = Object::cast_to<MultiNodeEdit>(get_edited_object());
+				classname = mne ? mne->get_edited_class_name() : get_edited_object()->get_class_name();
 			}
 
 			// Search for the doc path in the cache.
@@ -5322,6 +5360,9 @@ void EditorInspector::edit(Object *p_object) {
 	if (object) {
 		if (likely(Variant(object).get_validated_object())) {
 			object->disconnect(CoreStringName(property_list_changed), callable_mp(this, &EditorInspector::_changed_callback));
+			if (MultiNodeEdit *prev_mne = Object::cast_to<MultiNodeEdit>(object)) {
+				prev_mne->disconnect("multi_property_changed", callable_mp(this, &EditorInspector::_edit_request_change));
+			}
 		}
 		_clear();
 	}
@@ -5335,6 +5376,9 @@ void EditorInspector::edit(Object *p_object) {
 			update_scroll_request = scroll_cache[object->get_instance_id()]; //done this way because wait until full size is accommodated
 		}
 		object->connect(CoreStringName(property_list_changed), callable_mp(this, &EditorInspector::_changed_callback));
+		if (MultiNodeEdit *mne = Object::cast_to<MultiNodeEdit>(object)) {
+			mne->connect("multi_property_changed", callable_mp(this, &EditorInspector::_edit_request_change));
+		}
 
 		can_favorite = Object::cast_to<Node>(object) || Object::cast_to<Resource>(object) || Object::cast_to<MultiNodeEdit>(object);
 		_update_current_favorites();
@@ -5661,6 +5705,11 @@ void EditorInspector::_edit_set(const String &p_name, const Variant &p_value, bo
 		Resource *r = Object::cast_to<Resource>(object);
 
 		if (r) {
+			if (EditorPropertyResource *parent_epr = Object::cast_to<EditorPropertyResource>(get_parent())) {
+				if (MultiNodeEdit *mne = Object::cast_to<MultiNodeEdit>(parent_epr->get_edited_object())) {
+					mne->apply_subresource_property_undo(undo_redo, parent_epr->get_edited_property(), r, p_name, p_value, p_changed_field);
+				}
+			}
 			//Setting a Subresource. Since there's possibly multiple Nodes referencing 'r', we need to link them to the Subresource.
 			List<Node *> shared_nodes = EditorNode::get_singleton()->get_resource_node_list(r);
 			for (Node *N : shared_nodes) {
@@ -5796,6 +5845,15 @@ void EditorInspector::_property_checked(const String &p_path, bool p_checked) {
 		} else {
 			Variant to_create;
 			Control *control = Object::cast_to<Control>(object);
+			if (!control) {
+				if (const MultiNodeEdit *mne = Object::cast_to<MultiNodeEdit>(object)) {
+					for (Node *n : mne->get_resolved_nodes()) {
+						if ((control = Object::cast_to<Control>(n)) != nullptr) {
+							break;
+						}
+					}
+				}
+			}
 			if (control && p_path.begins_with("theme_override_")) {
 				to_create = control->get_used_theme_item(p_path);
 			} else {
@@ -5887,7 +5945,8 @@ void EditorInspector::_update_current_favorites() {
 	HashMap<String, PackedStringArray> favorites = EditorSettings::get_singleton()->get_favorite_properties();
 
 	// Fetch script properties.
-	Ref<Script> scr = object->get_script();
+	const MultiNodeEdit *multi_node_edit = Object::cast_to<MultiNodeEdit>(object);
+	Ref<Script> scr = multi_node_edit ? multi_node_edit->get_common_script() : Ref<Script>(object->get_script());
 	if (scr.is_valid()) {
 		List<PropertyInfo> plist;
 		// FIXME: Only properties from a saved script will be available, unsaved ones will be ignored.
@@ -5932,7 +5991,6 @@ void EditorInspector::_update_current_favorites() {
 	}
 
 	// Fetch built-in properties.
-	const MultiNodeEdit *multi_node_edit = Object::cast_to<MultiNodeEdit>(object);
 	StringName class_name = multi_node_edit ? multi_node_edit->get_edited_class_name() : object->get_class_name();
 	for (const KeyValue<String, PackedStringArray> &KV : favorites) {
 		if (ClassDB::is_parent_class(class_name, KV.key)) {
@@ -6031,7 +6089,8 @@ void EditorInspector::_clear_current_favorites() {
 
 	HashMap<String, PackedStringArray> favorites = EditorSettings::get_singleton()->get_favorite_properties();
 
-	Ref<Script> scr = object->get_script();
+	const MultiNodeEdit *mne = Object::cast_to<MultiNodeEdit>(object);
+	Ref<Script> scr = mne ? mne->get_common_script() : Ref<Script>(object->get_script());
 	if (scr.is_valid()) {
 		List<PropertyInfo> plist;
 		scr->get_script_property_list(&plist);
@@ -6043,7 +6102,7 @@ void EditorInspector::_clear_current_favorites() {
 		}
 	}
 
-	StringName class_name = object->get_class_name();
+	StringName class_name = mne ? mne->get_edited_class_name() : object->get_class_name();
 	while (class_name) {
 		if (favorites.has(class_name)) {
 			favorites.erase(class_name);

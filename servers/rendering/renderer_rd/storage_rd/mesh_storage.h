@@ -527,14 +527,18 @@ public:
 			return;
 		}
 
-		uint32_t version = s->version_count;
-		s->version_count++;
-		s->versions = (Mesh::Surface::Version *)memrealloc(s->versions, sizeof(Mesh::Surface::Version) * s->version_count);
+		Mesh::Surface::Version version_data;
+		_mesh_surface_generate_version_for_input_mask(version_data, s, p_input_mask, p_input_motion_vectors, p_point_size_emulated);
 
-		_mesh_surface_generate_version_for_input_mask(s->versions[version], s, p_input_mask, p_input_motion_vectors, p_point_size_emulated);
+		r_vertex_format = version_data.vertex_format;
+		r_vertex_array_rd = version_data.vertex_array;
 
-		r_vertex_format = s->versions[version].vertex_format;
-		r_vertex_array_rd = s->versions[version].vertex_array;
+		if (version_data.vertex_array.is_valid()) {
+			uint32_t version = s->version_count;
+			s->version_count++;
+			s->versions = (Mesh::Surface::Version *)memrealloc(s->versions, sizeof(Mesh::Surface::Version) * s->version_count);
+			s->versions[version] = version_data;
+		}
 
 		s->version_lock.unlock();
 	}
@@ -574,14 +578,18 @@ public:
 			return;
 		}
 
-		uint32_t version = mis->version_count;
-		mis->version_count++;
-		mis->versions = (Mesh::Surface::Version *)memrealloc(mis->versions, sizeof(Mesh::Surface::Version) * mis->version_count);
+		Mesh::Surface::Version version_data;
+		_mesh_surface_generate_version_for_input_mask(version_data, s, p_input_mask, p_input_motion_vectors, p_point_size_emulated, mis, current_buffer, previous_buffer);
 
-		_mesh_surface_generate_version_for_input_mask(mis->versions[version], s, p_input_mask, p_input_motion_vectors, p_point_size_emulated, mis, current_buffer, previous_buffer);
+		r_vertex_format = version_data.vertex_format;
+		r_vertex_array_rd = version_data.vertex_array;
 
-		r_vertex_format = mis->versions[version].vertex_format;
-		r_vertex_array_rd = mis->versions[version].vertex_array;
+		if (version_data.vertex_array.is_valid()) {
+			uint32_t version = mis->version_count;
+			mis->version_count++;
+			mis->versions = (Mesh::Surface::Version *)memrealloc(mis->versions, sizeof(Mesh::Surface::Version) * mis->version_count);
+			mis->versions[version] = version_data;
+		}
 
 		s->version_lock.unlock();
 	}

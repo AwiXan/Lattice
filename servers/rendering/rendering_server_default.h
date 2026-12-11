@@ -894,6 +894,8 @@ public:
 	FUNC1(environment_set_volumetric_fog_filter_active, bool)
 
 	FUNC15(environment_set_hddagi, RID, bool, int, RSE::EnvironmentHDDAGICascadeFormat, float, bool, float, bool, float, float, float, float, float, bool, bool)
+	FUNC8(environment_set_hddagi_lighting, RID, float, float, float, float, float, float, float)
+	FUNC7(environment_set_hddagi_filtering_and_quality, RID, float, float, float, int, int, int)
 	FUNC2(environment_set_dynamic_gi_mode, RID, RSE::EnvironmentDynamicGIMode)
 	FUNC1(environment_set_hddagi_frames_to_converge, RSE::EnvironmentHDDAGIFramesToConverge)
 	FUNC1(environment_set_hddagi_frames_to_update_light, RSE::EnvironmentHDDAGIFramesToUpdateLight)

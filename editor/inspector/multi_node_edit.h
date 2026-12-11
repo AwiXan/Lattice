@@ -32,19 +32,26 @@
 
 #include "core/object/ref_counted.h"
 
+class EditorUndoRedoManager;
+class Node;
+class Script;
+
 class MultiNodeEdit : public RefCounted {
 	GDCLASS(MultiNodeEdit, RefCounted);
 
 	friend class EditorQuickOpenDialog;
 
 	LocalVector<NodePath> nodes;
+	ObjectID scene_root_id;
 	bool notify_property_list_changed_pending = false;
 	struct PLData {
 		int uses = 0;
 		PropertyInfo info;
 	};
 
+	static String _normalize_property_name(const StringName &p_name);
 	bool _set_impl(const StringName &p_name, const Variant &p_value, const String &p_field, bool p_undo_redo = true);
+	void _emit_property_changed(const String &p_property);
 	void _queue_notify_property_list_changed();
 	void _notify_property_list_changed();
 
@@ -63,6 +70,9 @@ public:
 	bool _property_get_revert(const StringName &p_name, Variant &r_property) const;
 	String _get_editor_name() const;
 
+	void set_edited_scene_root(const Node *p_root);
+	Node *get_scene_root() const;
+	Vector<Node *> get_resolved_nodes() const;
 	void add_node(const NodePath &p_node);
 
 	int get_node_count() const;
@@ -70,10 +80,18 @@ public:
 	StringName get_edited_class_name() const;
 
 	void set_property_field(const StringName &p_property, const Variant &p_value, const String &p_field);
+	bool is_property_mixed(const StringName &p_name) const;
+	bool any_node_can_revert(const StringName &p_name) const;
+	bool revert_property(const StringName &p_name);
+	bool has_distinct_subresources(const StringName &p_name) const;
+	Ref<Script> get_common_script() const;
+	Vector<Variant> capture_property_values(const StringName &p_name) const;
+	void restore_property_values(const StringName &p_name, const Vector<Variant> &p_values);
+	void apply_subresource_property_undo(EditorUndoRedoManager *p_ur, const StringName &p_parent_prop, Object *p_primary_subres, const StringName &p_subprop, const Variant &p_value, const String &p_field);
 
 	// If the nodes selected are the same independently of order then return true.
 	bool is_same_selection(const MultiNodeEdit *p_other) const {
-		if (get_node_count() != p_other->get_node_count()) {
+		if (scene_root_id != p_other->scene_root_id || get_node_count() != p_other->get_node_count()) {
 			return false;
 		}
 		HashSet<NodePath> nodes_in_selection;

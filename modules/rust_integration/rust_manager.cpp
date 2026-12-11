@@ -13,6 +13,7 @@
 #include "core/io/file_access.h"
 #include "core/templates/hash_set.h"
 #include "rust_ffi.h"
+#include "scaffolding.gen.h"
 #include "scene/2d/node_2d.h"
 
 #include <cmath>
@@ -209,8 +210,8 @@ Error RustManager::update_auto_modules() {
 	for (int i = 0; i < files.size(); i++) {
 		String f = files[i];
 		String fname = f.get_file();
-		// Skip standard crate files
-		if (fname == "lib.rs" || fname == "main.rs" || fname == "godot_ffi.rs" || fname == "auto_modules.rs") {
+		// Skip standard crate and build scaffolding files
+		if (fname == "lib.rs" || fname == "main.rs" || fname == "build.rs" || fname == "macros.rs" || fname == "godot_ffi.rs" || fname == "auto_modules.rs" || fname == "auto_classes.rs") {
 			continue;
 		}
 		external_files.push_back(f);
@@ -278,12 +279,23 @@ Error RustManager::update_auto_modules() {
 		}
 	}
 
-	// Ensure src/lib.rs includes pub mod auto_modules;
+	// Ensure src/lib.rs includes pub mod auto_modules; (inserted after any crate-level #![...] inner attributes).
 	if (FileAccess::exists(lib_rs_path)) {
 		Error r_err;
 		String lib_content = FileAccess::get_file_as_string(lib_rs_path, &r_err);
 		if (r_err == OK && !lib_content.contains("auto_modules")) {
-			lib_content = "pub mod auto_modules;\n" + lib_content;
+			Vector<String> lines = lib_content.split("\n");
+			int insert_idx = 0;
+			while (insert_idx < lines.size()) {
+				String trimmed = lines[insert_idx].strip_edges();
+				if (trimmed.is_empty() || trimmed.begins_with("#![") || trimmed.begins_with("//")) {
+					insert_idx++;
+				} else {
+					break;
+				}
+			}
+			lines.insert(insert_idx, "pub mod auto_modules;\npub use auto_modules::*;\n");
+			lib_content = String("\n").join(lines);
 			Ref<FileAccess> lf = FileAccess::open(lib_rs_path, FileAccess::WRITE);
 			if (lf.is_valid()) {
 				lf->store_string(lib_content);
@@ -313,59 +325,61 @@ Error RustManager::generate_scaffolding(const String &p_target_dir) {
 					"edition = \"2021\"\n\n"
 					"[lib]\n"
 					"crate-type = [\"cdylib\"]\n\n"
-					"[dependencies]\n");
+					"[dependencies]\n\n"
+					"[profile.dev]\n"
+					"opt-level = 2\n\n"
+					"[profile.dev.package.\"*\"]\n"
+					"opt-level = 3\n\n"
+					"[profile.release]\n"
+					"opt-level = 3\n"
+					"lto = \"thin\"\n"
+					"codegen-units = 1\n");
 		}
 	}
 
-	// 2. src/godot_ffi.rs (Zero-overhead C-ABI bindings)
+	// 2. build.rs
+	String build_rs_path = p_target_dir.path_join("build.rs");
+	if (!FileAccess::exists(build_rs_path)) {
+		Ref<FileAccess> f = FileAccess::open(build_rs_path, FileAccess::WRITE);
+		if (f.is_valid()) {
+			f->store_string(RUST_SCAFFOLDING_BUILD_RS);
+		}
+	}
+
+	// 3. src/godot_ffi.rs (Zero-overhead C-ABI bindings)
 	String godot_ffi_path = p_target_dir.path_join("src/godot_ffi.rs");
 	if (!FileAccess::exists(godot_ffi_path)) {
 		Ref<FileAccess> f = FileAccess::open(godot_ffi_path, FileAccess::WRITE);
 		if (f.is_valid()) {
-			f->store_string(
-					"// Zero-overhead Godot Engine Rust FFI Bridge\n"
-					"#![allow(dead_code)]\n\n"
-					"extern \"C\" {\n"
-					"    pub fn godot_rust_api_version() -> u32;\n"
-					"    pub fn godot_rust_print(msg: *const u8);\n"
-					"    pub fn godot_rust_print_error(msg: *const u8, func: *const u8, file: *const u8, line: i32);\n"
-					"    pub fn godot_rust_packed_byte_array_read(handle: *const std::ffi::c_void) -> *const u8;\n"
-					"    pub fn godot_rust_packed_byte_array_write(handle: *mut std::ffi::c_void) -> *mut u8;\n"
-					"    pub fn godot_rust_packed_byte_array_size(handle: *const std::ffi::c_void) -> i64;\n"
-					"    pub fn godot_rust_node3d_get_position(instance_id: u64, out_pos: *mut f32) -> i32;\n"
-					"    pub fn godot_rust_node3d_set_position(instance_id: u64, x: f32, y: f32, z: f32) -> i32;\n"
-					"    pub fn godot_rust_node2d_create() -> u64;\n"
-					"    pub fn godot_rust_node_add_child(parent_id: u64, child_id: u64);\n"
-					"    pub fn godot_rust_node_remove_child(parent_id: u64, child_id: u64);\n"
-					"    pub fn godot_rust_node_free(instance_id: u64);\n"
-					"    pub fn godot_rust_node2d_get_position(instance_id: u64, out_pos: *mut f32) -> i32;\n"
-					"    pub fn godot_rust_node2d_set_position(instance_id: u64, x: f32, y: f32) -> i32;\n"
-					"    pub fn godot_rust_thread_pool_add_task(func: extern \"C\" fn(*mut std::ffi::c_void), userdata: *mut std::ffi::c_void, high_priority: bool) -> i64;\n"
-					"}\n\n"
-					"pub fn print(s: &str) {\n"
-					"    let c_str = std::ffi::CString::new(s).unwrap_or_default();\n"
-					"    unsafe { godot_rust_print(c_str.as_ptr() as *const u8); }\n"
-					"}\n");
+			f->store_string(RUST_SCAFFOLDING_GODOT_FFI);
 		}
 	}
 
-	// 3. src/lib.rs
+	// 4. src/macros.rs
+	String macros_rs_path = p_target_dir.path_join("src/macros.rs");
+	if (!FileAccess::exists(macros_rs_path)) {
+		Ref<FileAccess> f = FileAccess::open(macros_rs_path, FileAccess::WRITE);
+		if (f.is_valid()) {
+			f->store_string(RUST_SCAFFOLDING_MACROS);
+		}
+	}
+
+	// 5. src/lib.rs
 	String lib_rs_path = p_target_dir.path_join("src/lib.rs");
 	if (!FileAccess::exists(lib_rs_path)) {
 		Ref<FileAccess> f = FileAccess::open(lib_rs_path, FileAccess::WRITE);
 		if (f.is_valid()) {
 			f->store_string(
+					"#![allow(dead_code)]\n"
+					"#![allow(non_snake_case)]\n\n"
+					"pub mod godot_ffi;\n"
+					"#[macro_use]\n"
+					"pub mod macros;\n\n"
+					"pub use godot_ffi::*;\n"
+					"pub use macros::*;\n\n"
 					"pub mod auto_modules;\n"
-					"mod godot_ffi;\n"
-					"use godot_ffi::*;\n\n"
-					"#[no_mangle]\n"
-					"pub extern \"C\" fn rust_node_ready(instance_id: u64) {\n"
-					"    print(&format!(\"Rust Node initialized! Instance ID: {}\", instance_id));\n"
-					"}\n\n"
-					"#[no_mangle]\n"
-					"pub extern \"C\" fn rust_node_process(instance_id: u64, delta: f64) {\n"
-					"    // Fast, zero-overhead process loop executed in native Rust\n"
-					"}\n");
+					"pub use auto_modules::*;\n\n"
+					"include!(concat!(env!(\"OUT_DIR\"), \"/auto_classes.rs\"));\n");
 		}
 	}
 

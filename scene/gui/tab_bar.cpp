@@ -2008,6 +2008,9 @@ void TabBar::ensure_tab_visible(int p_idx) {
 			continue;
 		}
 
+		if (i > max_drawn_tab) {
+			total_w += theme_cache.tab_separation;
+		}
 		total_w += tabs[i].size_cache;
 	}
 
@@ -2019,7 +2022,7 @@ void TabBar::ensure_tab_visible(int p_idx) {
 		}
 
 		if (total_w > limit_minus_buttons) {
-			total_w -= tabs[i].size_cache;
+			total_w -= tabs[i].size_cache + theme_cache.tab_separation;
 			offset++;
 		} else {
 			break;

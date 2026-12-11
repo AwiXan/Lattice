@@ -376,7 +376,7 @@ _FORCE_INLINE_ static uint32_t _indices_to_primitives(RSE::PrimitiveType p_primi
 	return (p_indices - subtractor[p_primitive]) / divisor[p_primitive];
 }
 
-RID RendererCanvasRenderRD::_create_base_uniform_set(RID p_to_render_target, bool p_backbuffer) {
+RID RendererCanvasRenderRD::_create_base_uniform_set(RID p_to_render_target, uint32_t p_target_depth, uint32_t p_sample_depth) {
 	RendererRD::TextureStorage *texture_storage = RendererRD::TextureStorage::get_singleton();
 	RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
 
@@ -429,13 +429,15 @@ RID RendererCanvasRenderRD::_create_base_uniform_set(RID p_to_render_target, boo
 		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
 		u.binding = 6;
 		RID screen;
-		if (p_backbuffer) {
+		if (p_sample_depth == 0) {
 			screen = texture_storage->render_target_get_rd_texture(p_to_render_target);
-		} else {
+		} else if (p_sample_depth == 1) {
 			screen = texture_storage->render_target_get_rd_backbuffer(p_to_render_target);
-			if (screen.is_null()) { //unallocated backbuffer
-				screen = RendererRD::TextureStorage::get_singleton()->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_WHITE);
-			}
+		} else {
+			screen = texture_storage->render_target_get_rd_clip_texture(p_to_render_target, p_sample_depth);
+		}
+		if (screen.is_null()) { //unallocated backbuffer
+			screen = RendererRD::TextureStorage::get_singleton()->texture_rd_get_default(RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_WHITE);
 		}
 		u.append_id(screen);
 		uniforms.push_back(u);
@@ -461,11 +463,7 @@ RID RendererCanvasRenderRD::_create_base_uniform_set(RID p_to_render_target, boo
 	material_storage->samplers_rd_get_default().append_uniforms(uniforms, SAMPLERS_BINDING_FIRST_INDEX);
 
 	RID uniform_set = RD::get_singleton()->uniform_set_create(uniforms, shader.default_version_rd_shader, BASE_UNIFORM_SET);
-	if (p_backbuffer) {
-		texture_storage->render_target_set_backbuffer_uniform_set(p_to_render_target, uniform_set);
-	} else {
-		texture_storage->render_target_set_framebuffer_uniform_set(p_to_render_target, uniform_set);
-	}
+	texture_storage->render_target_set_clip_uniform_set(p_to_render_target, p_target_depth, p_sample_depth, uniform_set);
 
 	return uniform_set;
 }
@@ -747,7 +745,13 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 	bool backbuffer_copy = false;
 	bool backbuffer_gen_mipmaps = false;
 
-	Item *canvas_group_owner = nullptr;
+	struct CanvasGroupStackEntry {
+		Item *owner = nullptr;
+		bool is_transparent_buffer = false;
+	};
+	thread_local LocalVector<CanvasGroupStackEntry> group_stack;
+	group_stack.clear();
+
 	bool skip_item = false;
 
 	bool update_skeletons = false;
@@ -760,7 +764,7 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 	to_render_target.use_linear_colors = use_linear_colors;
 
 	while (ci) {
-		if (ci->copy_back_buffer && canvas_group_owner == nullptr) {
+		if (ci->copy_back_buffer && group_stack.is_empty()) {
 			backbuffer_copy = true;
 
 			if (ci->copy_back_buffer->full) {
@@ -775,7 +779,7 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 		if (material.is_valid()) {
 			CanvasMaterialData *md = static_cast<CanvasMaterialData *>(material_storage->material_get_data(material, RendererRD::MaterialStorage::SHADER_TYPE_2D));
 			if (md && md->shader_data->is_valid()) {
-				if (md->shader_data->uses_screen_texture && canvas_group_owner == nullptr) {
+				if (md->shader_data->uses_screen_texture && group_stack.is_empty()) {
 					if (!material_screen_texture_cached) {
 						backbuffer_copy = true;
 						back_buffer_rect = Rect2();
@@ -811,59 +815,105 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 		}
 
 		if (ci->canvas_group_owner != nullptr) {
-			if (canvas_group_owner == nullptr) {
-				// Canvas group begins here, render until before this item
-				if (update_skeletons) {
-					mesh_storage->update_mesh_instances();
-					update_skeletons = false;
-				}
-				_render_batch_items(to_render_target, item_count, canvas_transform_inverse, p_light_list, r_sdf_used, false, r_render_info);
-				item_count = 0;
+			Item *owner = ci->canvas_group_owner;
+			ci->canvas_group_owner = nullptr; //must be cleared
 
-				if (ci->canvas_group_owner->canvas_group->mode != RSE::CANVAS_GROUP_MODE_TRANSPARENT) {
-					Rect2i group_rect = ci->canvas_group_owner->global_rect_cache;
-					texture_storage->render_target_copy_to_back_buffer(p_to_render_target, group_rect, false);
-					if (ci->canvas_group_owner->canvas_group->mode == RSE::CANVAS_GROUP_MODE_CLIP_AND_DRAW) {
-						ci->canvas_group_owner->use_canvas_group = false;
-						items[item_count++] = ci->canvas_group_owner;
+			while (owner != nullptr) {
+				Item *next_owner = owner->canvas_group->next_start_owner;
+				owner->canvas_group->next_start_owner = nullptr;
+
+				uint32_t cur_depth = group_stack.size();
+				// Depth 0 must still flush when item_count == 0 to service pending viewport clear requests.
+				if (cur_depth == 0 || item_count > 0) {
+					if (update_skeletons) {
+						mesh_storage->update_mesh_instances();
+						update_skeletons = false;
 					}
-				} else if (!backbuffer_cleared) {
-					texture_storage->render_target_clear_back_buffer(p_to_render_target, Rect2i(), Color(0, 0, 0, 0));
-					backbuffer_cleared = true;
+					_render_batch_items(to_render_target, item_count, canvas_transform_inverse, p_light_list, r_sdf_used, cur_depth, cur_depth == 0 ? 1 : 0, r_render_info);
+					item_count = 0;
+				}
+
+				uint32_t next_depth = cur_depth + 1;
+				bool parent_is_transparent = cur_depth > 0 && group_stack[cur_depth - 1].is_transparent_buffer;
+				bool group_is_transparent = (owner->canvas_group->mode == RSE::CANVAS_GROUP_MODE_TRANSPARENT) || parent_is_transparent;
+
+				if (owner->canvas_group->mode != RSE::CANVAS_GROUP_MODE_TRANSPARENT && !parent_is_transparent) {
+					Rect2i group_rect = owner->global_rect_cache;
+					if (next_depth == 1) {
+						texture_storage->render_target_copy_to_back_buffer(p_to_render_target, group_rect, false);
+					} else {
+						texture_storage->render_target_copy_to_clip_buffer(p_to_render_target, cur_depth, next_depth, group_rect, false, true);
+					}
+					if (owner->canvas_group->mode == RSE::CANVAS_GROUP_MODE_CLIP_AND_DRAW) {
+						owner->use_canvas_group = false;
+						items[item_count++] = owner;
+					}
+				} else {
+					if (next_depth == 1) {
+						if (!backbuffer_cleared) {
+							texture_storage->render_target_clear_back_buffer(p_to_render_target, Rect2i(), Color(0, 0, 0, 0));
+							backbuffer_cleared = true;
+						}
+					} else {
+						texture_storage->render_target_clear_clip_buffer(p_to_render_target, next_depth, Rect2i(), Color(0, 0, 0, 0));
+					}
+					if (owner->canvas_group->mode == RSE::CANVAS_GROUP_MODE_CLIP_AND_DRAW) {
+						owner->use_canvas_group = false;
+						items[item_count++] = owner;
+					}
 				}
 
 				backbuffer_copy = false;
-				canvas_group_owner = ci->canvas_group_owner; //continue until owner found
+				group_stack.push_back({ owner, group_is_transparent });
+				owner = next_owner;
 			}
-
-			ci->canvas_group_owner = nullptr; //must be cleared
 		}
 
-		if (canvas_group_owner == nullptr && ci->canvas_group != nullptr && ci->canvas_group->mode != RSE::CANVAS_GROUP_MODE_CLIP_AND_DRAW) {
-			skip_item = true;
-		}
-
-		if (ci == canvas_group_owner) {
+		bool closed_group = false;
+		if (!group_stack.is_empty() && ci == group_stack[group_stack.size() - 1].owner) {
+			uint32_t group_depth = group_stack.size();
 			if (update_skeletons) {
 				mesh_storage->update_mesh_instances();
 				update_skeletons = false;
 			}
 
-			_render_batch_items(to_render_target, item_count, canvas_transform_inverse, p_light_list, r_sdf_used, true, r_render_info);
+			_render_batch_items(to_render_target, item_count, canvas_transform_inverse, p_light_list, r_sdf_used, group_depth, 0, r_render_info);
 			item_count = 0;
 
 			if (ci->canvas_group->blur_mipmaps) {
-				texture_storage->render_target_gen_back_buffer_mipmaps(p_to_render_target, ci->global_rect_cache);
+				if (group_depth == 1) {
+					texture_storage->render_target_gen_back_buffer_mipmaps(p_to_render_target, ci->global_rect_cache);
+				} else {
+					texture_storage->render_target_gen_clip_buffer_mipmaps(p_to_render_target, group_depth, ci->global_rect_cache);
+				}
 			}
 
-			canvas_group_owner = nullptr;
-			// Backbuffer is dirty now and needs to be re-cleared if another CanvasGroup needs it.
-			backbuffer_cleared = false;
+			group_stack.resize(group_depth - 1);
+			uint32_t parent_depth = group_stack.size();
+			bool parent_is_transparent = parent_depth > 0 && group_stack[parent_depth - 1].is_transparent_buffer;
+
+			if (group_depth == 1) {
+				// Backbuffer is dirty now and needs to be re-cleared if another CanvasGroup needs it.
+				backbuffer_cleared = false;
+			}
 
 			// Tell the renderer to paint this as a canvas group
 			ci->use_canvas_group = true;
+			ci->canvas_group->transparent_composite = parent_is_transparent && (ci->canvas_group->mode != RSE::CANVAS_GROUP_MODE_TRANSPARENT);
+
+			if (parent_depth > 0) {
+				// Composite nested closed group immediately into its parent target so sibling groups can safely reuse this depth buffer.
+				items[0] = ci;
+				_render_batch_items(to_render_target, 1, canvas_transform_inverse, p_light_list, r_sdf_used, parent_depth, group_depth, r_render_info);
+				skip_item = true;
+			}
+			closed_group = true;
 		} else {
 			ci->use_canvas_group = false;
+		}
+
+		if (!closed_group && ci->canvas_group != nullptr && ci->canvas_group->mode != RSE::CANVAS_GROUP_MODE_CLIP_AND_DRAW) {
+			skip_item = true;
 		}
 
 		if (backbuffer_copy) {
@@ -873,7 +923,7 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 				update_skeletons = false;
 			}
 
-			_render_batch_items(to_render_target, item_count, canvas_transform_inverse, p_light_list, r_sdf_used, false, r_render_info);
+			_render_batch_items(to_render_target, item_count, canvas_transform_inverse, p_light_list, r_sdf_used, 0, 1, r_render_info);
 			item_count = 0;
 
 			texture_storage->render_target_copy_to_back_buffer(p_to_render_target, back_buffer_rect, backbuffer_gen_mipmaps);
@@ -903,7 +953,8 @@ void RendererCanvasRenderRD::canvas_render_items(RID p_to_render_target, Item *p
 				update_skeletons = false;
 			}
 
-			_render_batch_items(to_render_target, item_count, canvas_transform_inverse, p_light_list, r_sdf_used, canvas_group_owner != nullptr, r_render_info);
+			uint32_t target_depth = group_stack.size();
+			_render_batch_items(to_render_target, item_count, canvas_transform_inverse, p_light_list, r_sdf_used, target_depth, target_depth == 0 ? 1 : 0, r_render_info);
 			//then reset
 			item_count = 0;
 		}
@@ -2121,6 +2172,33 @@ void fragment() {
 	}
 
 	{
+		default_clip_children_transparent_shader = material_storage->shader_allocate();
+		material_storage->shader_initialize(default_clip_children_transparent_shader);
+
+		material_storage->shader_set_code(default_clip_children_transparent_shader, R"(
+// Default transparent clip children shader (used inside nested transparent buffers).
+
+shader_type canvas_item;
+render_mode unshaded;
+
+uniform sampler2D screen_texture : hint_screen_texture, repeat_disable, filter_nearest;
+
+void fragment() {
+	vec4 c = textureLod(screen_texture, SCREEN_UV, 0.0);
+	if (c.a > 0.0001) {
+		c.rgb /= c.a;
+	}
+	COLOR.rgb = c.rgb;
+	COLOR.a *= c.a;
+}
+)");
+		default_clip_children_transparent_material = material_storage->material_allocate();
+		material_storage->material_initialize(default_clip_children_transparent_material);
+
+		material_storage->material_set_shader(default_clip_children_transparent_material, default_clip_children_transparent_shader);
+	}
+
+	{
 		uint32_t cache_size = uint32_t(GLOBAL_GET("rendering/2d/batching/uniform_set_cache_size"));
 		rid_set_to_uniform_set.set_capacity(cache_size);
 	}
@@ -2186,7 +2264,7 @@ uint32_t RendererCanvasRenderRD::get_pipeline_compilations(RSE::PipelineSource p
 	return shader.pipeline_compilations[p_source];
 }
 
-void RendererCanvasRenderRD::_render_batch_items(RenderTarget p_to_render_target, int p_item_count, const Transform2D &p_canvas_transform_inverse, Light *p_lights, bool &r_sdf_used, bool p_to_backbuffer, RenderingServerTypes::RenderInfo *r_render_info) {
+void RendererCanvasRenderRD::_render_batch_items(RenderTarget p_to_render_target, int p_item_count, const Transform2D &p_canvas_transform_inverse, Light *p_lights, bool &r_sdf_used, uint32_t p_target_depth, uint32_t p_sample_depth, RenderingServerTypes::RenderInfo *r_render_info) {
 	// Record batches
 	{
 		RendererRD::MaterialStorage *material_storage = RendererRD::MaterialStorage::get_singleton();
@@ -2210,11 +2288,11 @@ void RendererCanvasRenderRD::_render_batch_items(RenderTarget p_to_render_target
 
 			if (ci->use_canvas_group) {
 				if (ci->canvas_group->mode == RSE::CANVAS_GROUP_MODE_CLIP_AND_DRAW) {
-					material = default_clip_children_material;
+					material = ci->canvas_group->transparent_composite ? default_clip_children_transparent_material : default_clip_children_material;
 				} else {
 					if (material.is_null()) {
 						if (ci->canvas_group->mode == RSE::CANVAS_GROUP_MODE_CLIP_ONLY) {
-							material = default_clip_children_material;
+							material = ci->canvas_group->transparent_composite ? default_clip_children_transparent_material : default_clip_children_material;
 						} else {
 							material = default_canvas_group_material;
 						}
@@ -2270,10 +2348,10 @@ void RendererCanvasRenderRD::_render_batch_items(RenderTarget p_to_render_target
 	bool clear = false;
 	Color clear_color;
 
-	if (p_to_backbuffer) {
+	if (p_target_depth == 1 && p_sample_depth == 0) {
 		framebuffer = texture_storage->render_target_get_rd_backbuffer_framebuffer(p_to_render_target.render_target);
 		fb_uniform_set = texture_storage->render_target_get_backbuffer_uniform_set(p_to_render_target.render_target);
-	} else {
+	} else if (p_target_depth == 0 && p_sample_depth == 1) {
 		framebuffer = texture_storage->render_target_get_rd_framebuffer(p_to_render_target.render_target);
 		texture_storage->render_target_set_msaa_needs_resolve(p_to_render_target.render_target, false); // If MSAA is enabled, our framebuffer will be resolved!
 
@@ -2287,10 +2365,17 @@ void RendererCanvasRenderRD::_render_batch_items(RenderTarget p_to_render_target
 		}
 		// TODO: Obtain from framebuffer format eventually when this is implemented.
 		fb_uniform_set = texture_storage->render_target_get_framebuffer_uniform_set(p_to_render_target.render_target);
+	} else {
+		framebuffer = p_target_depth == 0
+				? texture_storage->render_target_get_rd_framebuffer(p_to_render_target.render_target)
+				: (p_target_depth == 1
+								? texture_storage->render_target_get_rd_backbuffer_framebuffer(p_to_render_target.render_target)
+								: texture_storage->render_target_get_rd_clip_framebuffer(p_to_render_target.render_target, p_target_depth));
+		fb_uniform_set = texture_storage->render_target_get_clip_uniform_set(p_to_render_target.render_target, p_target_depth, p_sample_depth);
 	}
 
 	if (fb_uniform_set.is_null() || !RD::get_singleton()->uniform_set_is_valid(fb_uniform_set)) {
-		fb_uniform_set = _create_base_uniform_set(p_to_render_target.render_target, p_to_backbuffer);
+		fb_uniform_set = _create_base_uniform_set(p_to_render_target.render_target, p_target_depth, p_sample_depth);
 	}
 
 	RD::FramebufferFormatID fb_format = RD::get_singleton()->framebuffer_get_format(framebuffer);
@@ -3093,6 +3178,10 @@ void RendererCanvasRenderRD::_render_batch(RD::DrawListID p_draw_list, CanvasSha
 			PolygonBuffers *pb = polygon_buffers.polygons.getptr(polygon->polygon.polygon_id);
 			ERR_FAIL_NULL(pb);
 
+			if (pb->vertex_array.is_null()) {
+				break;
+			}
+
 			pipeline_key.vertex_format_id = pb->vertex_format_id;
 			pipeline = _get_pipeline_specialization_or_ubershader(p_shader_data, pipeline_key, push_constant);
 			RD::get_singleton()->draw_list_bind_render_pipeline(p_draw_list, pipeline);
@@ -3202,6 +3291,9 @@ void RendererCanvasRenderRD::_render_batch(RD::DrawListID p_draw_list, CanvasSha
 				pipeline_key.vertex_format_id = RD::INVALID_FORMAT_ID;
 
 				pipeline = _get_pipeline_specialization_or_ubershader(p_shader_data, pipeline_key, push_constant, mesh_instance, surface, j, &vertex_array);
+				if (vertex_array.is_null()) {
+					continue;
+				}
 				RD::get_singleton()->draw_list_bind_render_pipeline(p_draw_list, pipeline);
 
 				RD::get_singleton()->draw_list_set_push_constant(p_draw_list, &push_constant, sizeof(push_constant));
@@ -3366,6 +3458,9 @@ RendererCanvasRenderRD::~RendererCanvasRenderRD() {
 
 	material_storage->material_free(default_clip_children_material);
 	material_storage->shader_free(default_clip_children_shader);
+
+	material_storage->material_free(default_clip_children_transparent_material);
+	material_storage->shader_free(default_clip_children_transparent_shader);
 
 	{
 		if (state.canvas_state_buffer.is_valid()) {

@@ -3466,8 +3466,8 @@ void TextureStorage::_update_render_target_velocity(RenderTarget *rt) {
 	glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
 
-void TextureStorage::_create_render_target_backbuffer(RenderTarget *rt) {
-	ERR_FAIL_COND_MSG(rt->backbuffer_fbo != 0, "Cannot allocate RenderTarget backbuffer: already initialized.");
+void TextureStorage::_create_backbuffer_target(RenderTarget *rt, GLuint &r_color, GLuint &r_fbo) {
+	ERR_FAIL_COND_MSG(r_fbo != 0, "Cannot allocate RenderTarget backbuffer: already initialized.");
 	ERR_FAIL_COND_MSG(rt->size.x <= 0 || rt->size.y <= 0, "Cannot allocate RenderTarget backbuffer: invalid size.");
 	ERR_FAIL_COND(rt->direct_to_screen);
 
@@ -3479,8 +3479,8 @@ void TextureStorage::_create_render_target_backbuffer(RenderTarget *rt) {
 
 	rt->mipmap_count = count;
 
-	glGenTextures(1, &rt->backbuffer);
-	glBindTexture(GL_TEXTURE_2D, rt->backbuffer);
+	glGenTextures(1, &r_color);
+	glBindTexture(GL_TEXTURE_2D, r_color);
 	uint32_t texture_size_bytes = 0;
 
 	for (int l = 0; l < count; l++) {
@@ -3493,10 +3493,10 @@ void TextureStorage::_create_render_target_backbuffer(RenderTarget *rt) {
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, 0);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, count - 1);
 
-	glGenFramebuffers(1, &rt->backbuffer_fbo);
-	glBindFramebuffer(GL_FRAMEBUFFER, rt->backbuffer_fbo);
+	glGenFramebuffers(1, &r_fbo);
+	glBindFramebuffer(GL_FRAMEBUFFER, r_fbo);
 
-	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, rt->backbuffer, 0);
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, r_color, 0);
 
 	GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
 	if (status != GL_FRAMEBUFFER_COMPLETE) {
@@ -3504,21 +3504,59 @@ void TextureStorage::_create_render_target_backbuffer(RenderTarget *rt) {
 		glBindFramebuffer(GL_FRAMEBUFFER, system_fbo);
 		return;
 	}
-	GLES3::Utilities::get_singleton()->texture_allocated_data(rt->backbuffer, texture_size_bytes, "Render target backbuffer color texture");
+	GLES3::Utilities::get_singleton()->texture_allocated_data(r_color, texture_size_bytes, "Render target backbuffer color texture");
 
 	// Initialize all levels to clear black.
 	for (int j = 0; j < count; j++) {
-		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, rt->backbuffer, j);
+		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, r_color, j);
 		glClearColor(0.0, 0.0, 0.0, 0.0);
 		glClear(GL_COLOR_BUFFER_BIT);
 	}
 
-	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, rt->backbuffer, 0);
+	glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, r_color, 0);
 
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
 	glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+}
+
+void TextureStorage::_create_render_target_backbuffer(RenderTarget *rt) {
+	_create_backbuffer_target(rt, rt->backbuffer, rt->backbuffer_fbo);
+}
+
+bool TextureStorage::_get_clip_buffer_target(RenderTarget *rt, uint32_t p_depth, GLuint &r_color, GLuint &r_fbo, bool p_create) {
+	if (p_depth == 0) {
+		r_color = rt->color;
+		r_fbo = rt->fbo;
+		return r_color != 0 && r_fbo != 0;
+	}
+	if (p_depth == 1) {
+		if (p_create && rt->backbuffer_fbo == 0) {
+			_create_render_target_backbuffer(rt);
+		}
+		r_color = rt->backbuffer;
+		r_fbo = rt->backbuffer_fbo;
+		return r_color != 0 && r_fbo != 0;
+	}
+
+	uint32_t idx = p_depth - 2;
+	if (idx >= (uint32_t)rt->clip_buffers.size()) {
+		if (!p_create) {
+			r_color = 0;
+			r_fbo = 0;
+			return false;
+		}
+		rt->clip_buffers.resize(idx + 1);
+	}
+
+	RenderTarget::ClipBuffer &cb = rt->clip_buffers.write[idx];
+	if (p_create && cb.fbo == 0) {
+		_create_backbuffer_target(rt, cb.color, cb.fbo);
+	}
+	r_color = cb.color;
+	r_fbo = cb.fbo;
+	return r_color != 0 && r_fbo != 0;
 }
 
 void TextureStorage::_clear_render_target(RenderTarget *rt) {
@@ -3599,6 +3637,17 @@ void TextureStorage::_clear_render_target(RenderTarget *rt) {
 		GLES3::Utilities::get_singleton()->texture_free_data(rt->backbuffer_depth);
 		rt->backbuffer_depth = 0;
 	}
+	for (RenderTarget::ClipBuffer &cb : rt->clip_buffers) {
+		if (cb.fbo != 0) {
+			glDeleteFramebuffers(1, &cb.fbo);
+			cb.fbo = 0;
+		}
+		if (cb.color != 0) {
+			GLES3::Utilities::get_singleton()->texture_free_data(cb.color);
+			cb.color = 0;
+		}
+	}
+	rt->clip_buffers.clear();
 	_render_target_clear_sdf(rt);
 }
 
@@ -4357,15 +4406,7 @@ void TextureStorage::render_target_sdf_process(RID p_render_target) {
 	glDisable(GL_SCISSOR_TEST);
 }
 
-void TextureStorage::render_target_copy_to_back_buffer(RID p_render_target, const Rect2i &p_region, bool p_gen_mipmaps) {
-	RenderTarget *rt = render_target_owner.get_or_null(p_render_target);
-	ERR_FAIL_NULL(rt);
-	ERR_FAIL_COND(rt->direct_to_screen);
-
-	if (rt->backbuffer_fbo == 0) {
-		_create_render_target_backbuffer(rt);
-	}
-
+void TextureStorage::_copy_buffer_rect(RenderTarget *rt, GLuint p_src_color, GLuint p_dst_color, GLuint p_dst_fbo, const Rect2i &p_region, bool p_gen_mipmaps) {
 	Rect2i region;
 	if (p_region == Rect2i()) {
 		region.size = rt->size;
@@ -4377,21 +4418,66 @@ void TextureStorage::render_target_copy_to_back_buffer(RID p_render_target, cons
 	}
 
 	glDisable(GL_BLEND);
-	// Single texture copy for backbuffer.
-	glBindFramebuffer(GL_FRAMEBUFFER, rt->backbuffer_fbo);
+	// Single texture copy for backbuffer/clip buffer.
+	glBindFramebuffer(GL_FRAMEBUFFER, p_dst_fbo);
 	glActiveTexture(GL_TEXTURE0);
-	glBindTexture(GL_TEXTURE_2D, rt->color);
+	glBindTexture(GL_TEXTURE_2D, p_src_color);
 	Rect2 normalized_region = region;
 	normalized_region.position = normalized_region.position / Size2(rt->size);
 	normalized_region.size = normalized_region.size / Size2(rt->size);
 	GLES3::CopyEffects::get_singleton()->copy_to_and_from_rect(normalized_region);
 
 	if (p_gen_mipmaps) {
-		GLES3::CopyEffects::get_singleton()->gaussian_blur(rt->backbuffer, rt->mipmap_count, region, rt->size);
-		glBindFramebuffer(GL_FRAMEBUFFER, rt->backbuffer_fbo);
+		GLES3::CopyEffects::get_singleton()->gaussian_blur(p_dst_color, rt->mipmap_count, region, rt->size);
+		glBindFramebuffer(GL_FRAMEBUFFER, p_dst_fbo);
 	}
 
 	glEnable(GL_BLEND); // 2D starts with blend enabled.
+}
+
+void TextureStorage::_clear_buffer_rect(RenderTarget *rt, GLuint p_dst_fbo, const Rect2i &p_region, const Color &p_color) {
+	if (p_region == Rect2i()) {
+		// Just do a full screen clear;
+		glBindFramebuffer(GL_FRAMEBUFFER, p_dst_fbo);
+		glClearColor(p_color.r, p_color.g, p_color.b, p_color.a);
+		glClear(GL_COLOR_BUFFER_BIT);
+	} else {
+		Rect2i region = Rect2i(Size2i(), rt->size).intersection(p_region);
+		if (region.size == Size2i()) {
+			return; //nothing to do
+		}
+		glBindFramebuffer(GL_FRAMEBUFFER, p_dst_fbo);
+		GLES3::CopyEffects::get_singleton()->set_color(p_color, region);
+	}
+}
+
+void TextureStorage::_gen_buffer_mipmaps(RenderTarget *rt, GLuint p_dst_color, GLuint p_dst_fbo, const Rect2i &p_region) {
+	Rect2i region;
+	if (p_region == Rect2i()) {
+		region.size = rt->size;
+	} else {
+		region = Rect2i(Size2i(), rt->size).intersection(p_region);
+		if (region.size == Size2i()) {
+			return; //nothing to do
+		}
+	}
+	glDisable(GL_BLEND);
+	GLES3::CopyEffects::get_singleton()->gaussian_blur(p_dst_color, rt->mipmap_count, region, rt->size);
+	glEnable(GL_BLEND); // 2D starts with blend enabled.
+
+	glBindFramebuffer(GL_FRAMEBUFFER, p_dst_fbo);
+}
+
+void TextureStorage::render_target_copy_to_back_buffer(RID p_render_target, const Rect2i &p_region, bool p_gen_mipmaps) {
+	RenderTarget *rt = render_target_owner.get_or_null(p_render_target);
+	ERR_FAIL_NULL(rt);
+	ERR_FAIL_COND(rt->direct_to_screen);
+
+	if (rt->backbuffer_fbo == 0) {
+		_create_render_target_backbuffer(rt);
+	}
+
+	_copy_buffer_rect(rt, rt->color, rt->backbuffer, rt->backbuffer_fbo, p_region, p_gen_mipmaps);
 }
 
 void TextureStorage::render_target_clear_back_buffer(RID p_render_target, const Rect2i &p_region, const Color &p_color) {
@@ -4403,20 +4489,7 @@ void TextureStorage::render_target_clear_back_buffer(RID p_render_target, const 
 		_create_render_target_backbuffer(rt);
 	}
 
-	Rect2i region;
-	if (p_region == Rect2i()) {
-		// Just do a full screen clear;
-		glBindFramebuffer(GL_FRAMEBUFFER, rt->backbuffer_fbo);
-		glClearColor(p_color.r, p_color.g, p_color.b, p_color.a);
-		glClear(GL_COLOR_BUFFER_BIT);
-	} else {
-		region = Rect2i(Size2i(), rt->size).intersection(p_region);
-		if (region.size == Size2i()) {
-			return; //nothing to do
-		}
-		glBindFramebuffer(GL_FRAMEBUFFER, rt->backbuffer_fbo);
-		GLES3::CopyEffects::get_singleton()->set_color(p_color, region);
-	}
+	_clear_buffer_rect(rt, rt->backbuffer_fbo, p_region, p_color);
 }
 
 void TextureStorage::render_target_gen_back_buffer_mipmaps(RID p_render_target, const Rect2i &p_region) {
@@ -4427,20 +4500,63 @@ void TextureStorage::render_target_gen_back_buffer_mipmaps(RID p_render_target, 
 		_create_render_target_backbuffer(rt);
 	}
 
-	Rect2i region;
-	if (p_region == Rect2i()) {
-		region.size = rt->size;
-	} else {
-		region = Rect2i(Size2i(), rt->size).intersection(p_region);
-		if (region.size == Size2i()) {
-			return; //nothing to do
-		}
-	}
-	glDisable(GL_BLEND);
-	GLES3::CopyEffects::get_singleton()->gaussian_blur(rt->backbuffer, rt->mipmap_count, region, rt->size);
-	glEnable(GL_BLEND); // 2D starts with blend enabled.
+	_gen_buffer_mipmaps(rt, rt->backbuffer, rt->backbuffer_fbo, p_region);
+}
 
-	glBindFramebuffer(GL_FRAMEBUFFER, rt->backbuffer_fbo);
+void TextureStorage::render_target_copy_to_clip_buffer(RID p_render_target, uint32_t p_src_depth, uint32_t p_dst_depth, const Rect2i &p_region, bool p_gen_mipmaps) {
+	RenderTarget *rt = render_target_owner.get_or_null(p_render_target);
+	ERR_FAIL_NULL(rt);
+	ERR_FAIL_COND(rt->direct_to_screen);
+	ERR_FAIL_COND(p_dst_depth == 0 || p_src_depth == p_dst_depth);
+
+	GLuint src_color = 0, src_fbo = 0;
+	ERR_FAIL_COND(!_get_clip_buffer_target(rt, p_src_depth, src_color, src_fbo, false));
+
+	GLuint dst_color = 0, dst_fbo = 0;
+	ERR_FAIL_COND(!_get_clip_buffer_target(rt, p_dst_depth, dst_color, dst_fbo, true));
+
+	_copy_buffer_rect(rt, src_color, dst_color, dst_fbo, p_region, p_gen_mipmaps);
+}
+
+void TextureStorage::render_target_clear_clip_buffer(RID p_render_target, uint32_t p_depth, const Rect2i &p_region, const Color &p_color) {
+	RenderTarget *rt = render_target_owner.get_or_null(p_render_target);
+	ERR_FAIL_NULL(rt);
+	ERR_FAIL_COND(rt->direct_to_screen);
+	ERR_FAIL_COND(p_depth == 0);
+
+	GLuint dst_color = 0, dst_fbo = 0;
+	ERR_FAIL_COND(!_get_clip_buffer_target(rt, p_depth, dst_color, dst_fbo, true));
+
+	_clear_buffer_rect(rt, dst_fbo, p_region, p_color);
+}
+
+void TextureStorage::render_target_gen_clip_buffer_mipmaps(RID p_render_target, uint32_t p_depth, const Rect2i &p_region) {
+	RenderTarget *rt = render_target_owner.get_or_null(p_render_target);
+	ERR_FAIL_NULL(rt);
+	ERR_FAIL_COND(p_depth == 0);
+
+	GLuint dst_color = 0, dst_fbo = 0;
+	ERR_FAIL_COND(!_get_clip_buffer_target(rt, p_depth, dst_color, dst_fbo, true));
+
+	_gen_buffer_mipmaps(rt, dst_color, dst_fbo, p_region);
+}
+
+GLuint TextureStorage::render_target_get_clip_texture(RID p_render_target, uint32_t p_depth) {
+	RenderTarget *rt = render_target_owner.get_or_null(p_render_target);
+	ERR_FAIL_NULL_V(rt, 0);
+
+	GLuint color = 0, fbo = 0;
+	_get_clip_buffer_target(rt, p_depth, color, fbo, false);
+	return color;
+}
+
+GLuint TextureStorage::render_target_get_clip_framebuffer(RID p_render_target, uint32_t p_depth) {
+	RenderTarget *rt = render_target_owner.get_or_null(p_render_target);
+	ERR_FAIL_NULL_V(rt, 0);
+
+	GLuint color = 0, fbo = 0;
+	_get_clip_buffer_target(rt, p_depth, color, fbo, true);
+	return fbo;
 }
 
 #endif // GLES3_ENABLED

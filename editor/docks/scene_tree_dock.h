@@ -86,6 +86,8 @@ class SceneTreeDock : public EditorDock {
 		TOOL_SCENE_CLEAR_INHERITANCE,
 		TOOL_SCENE_CLEAR_INHERITANCE_CONFIRM,
 		TOOL_SCENE_OPEN_INHERITED,
+		TOOL_SCENE_NEW_INHERITED,
+		TOOL_SCENE_NEW_INHERITED_PICKER,
 		TOOL_TOGGLE_SCENE_UNIQUE_NAME,
 		TOOL_TOGGLE_SCENE_EXPOSE_NODE,
 		TOOL_CREATE_2D_SCENE,
@@ -168,6 +170,10 @@ class SceneTreeDock : public EditorDock {
 
 	ReparentDialog *reparent_dialog = nullptr;
 	EditorFileDialog *new_scene_from_dialog = nullptr;
+	ConfirmationDialog *branch_variation_dialog = nullptr;
+	Button *branch_variation_standalone_btn = nullptr;
+	String branch_variation_base_path;
+	bool saving_instance_branch = false;
 
 	enum FilterMenuItems {
 		FILTER_BY_TYPE = 64, // Used in the same menus as the Tool enum.
@@ -258,8 +264,11 @@ class SceneTreeDock : public EditorDock {
 	virtual void shortcut_input(const Ref<InputEvent> &p_event) override;
 	void _scene_tree_gui_input(Ref<InputEvent> p_event);
 
+	void _popup_new_scene_from_file_dialog(Node *p_tocopy);
+	void _branch_variation_confirmed();
+	void _branch_variation_custom_action(const String &p_action);
 	void _new_scene_from(const String &p_file);
-	void _set_node_owner_recursive(Node *p_node, Node *p_owner, const HashMap<const Node *, Node *> &p_inverse_duplimap);
+	void _set_node_owner_recursive(Node *p_node, Node *p_owner, Node *p_original_branch_root, const HashMap<const Node *, Node *> &p_inverse_duplimap);
 
 	bool _validate_no_foreign_selected(const List<Node *> &p_selected);
 	bool _validate_no_instance_selected(const List<Node *> &p_selected);

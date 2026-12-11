@@ -281,7 +281,7 @@ uint rgbe_encode(vec3 rgb) {
 
 vec3 rgbe_decode(uint p_rgbe) {
 	vec4 rgbef = vec4((uvec4(p_rgbe) >> uvec4(0, 9, 18, 27)) & uvec4(0x1FF, 0x1FF, 0x1FF, 0x1F));
-	return rgbef.rgb * pow(2.0, rgbef.a - 15.0 - 9.0);
+	return rgbef.rgb * exp2(rgbef.a - 24.0);
 }
 
 #define FP_BITS 14
@@ -1349,7 +1349,9 @@ void main() {
 			occ_pos = (occ_pos + params.upper_region_world_pos * REGION_SIZE) & (params.grid_size - ivec3(1));
 			occ_pos += ivec3(1);
 			occ_pos.y += (int(params.grid_size.y) + 2) * upper_cascade;
-			vec3 occ_posf = vec3(occ_pos) + fract(posf);
+			ivec3 occ_tex_size = params.grid_size + ivec3(2);
+			occ_tex_size.y *= int(params.cascade_count);
+			vec3 occ_posf = (vec3(occ_pos) + fract(posf)) / vec3(occ_tex_size);
 			vec4 occ_0 = texture(sampler3D(occlusion[0], linear_sampler), occ_posf);
 			vec4 occ_1 = texture(sampler3D(occlusion[1], linear_sampler), occ_posf);
 			float occ_weights[8] = float[](occ_0.x, occ_0.y, occ_0.z, occ_0.w, occ_1.x, occ_1.y, occ_1.z, occ_1.w);

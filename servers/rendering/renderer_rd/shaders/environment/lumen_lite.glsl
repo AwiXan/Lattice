@@ -97,12 +97,17 @@ layout(set = 0, binding = 7, std140) uniform HDDAGI {
 	float reflection_bias;
 
 	ivec3 probe_axis_size;
-	float esm_strength;
+	float specular_energy;
 
 	float last_cascade_fade;
-	uint pad3_0;
-	uint pad3_1;
-	uint pad3_2;
+	float reflection_roughness_threshold;
+	float occlusion_bias;
+	float saturation;
+
+	float normal_weight;
+	float pad4_0;
+	float pad4_1;
+	float pad4_2;
 
 	ProbeCascadeData cascades[HDDAGI_MAX_CASCADES];
 }
@@ -196,22 +201,48 @@ vec2 pixel_to_ndc(vec2 p_pixel) {
 	return (p_pixel + 0.5) / vec2(params.screen_size) * 2.0 - 1.0;
 }
 
+// Fast view-space Z reconstruction from depth (exact for perspective, asymmetric, and ortho).
+float view_z_from_depth(float p_depth) {
+	float z = params.inv_projection[2].z * p_depth + params.inv_projection[3].z;
+	float w = params.inv_projection[2].w * p_depth + params.inv_projection[3].w;
+	return z / w;
+}
+
+vec3 view_position(ivec2 p_pixel, float p_depth) {
+	vec2 ndc = pixel_to_ndc(vec2(p_pixel));
+	vec4 pos = params.inv_projection[0] * ndc.x + params.inv_projection[1] * ndc.y + params.inv_projection[2] * p_depth + params.inv_projection[3];
+	return pos.xyz / pos.w;
+}
+
 // A pixel with geometry gives its view-space position and normal.
 bool fetch_surface(ivec2 p_pixel, out vec3 r_view_pos, out vec3 r_view_normal) {
 	float depth = texelFetch(sampler2D(depth_buffer, linear_sampler), p_pixel, 0).r;
-	vec3 raw_normal = texelFetch(sampler2D(normal_roughness_buffer, linear_sampler), p_pixel, 0).xyz;
-	if (depth <= 0.0 || dot(raw_normal, raw_normal) < 0.0625) {
-		return false; // Sky (reverse Z), or nothing written.
+	if (depth <= 0.0) {
+		return false; // Sky (reverse Z).
 	}
-	vec4 pos = params.inv_projection * vec4(pixel_to_ndc(vec2(p_pixel)), depth, 1.0);
-	r_view_pos = pos.xyz / pos.w;
+	vec3 raw_normal = texelFetch(sampler2D(normal_roughness_buffer, linear_sampler), p_pixel, 0).xyz;
+	if (dot(raw_normal, raw_normal) < 0.0625) {
+		return false; // Nothing written.
+	}
+	r_view_pos = view_position(p_pixel, depth);
 	r_view_normal = normalize(raw_normal * 2.0 - 1.0);
 	return true;
 }
 
-vec3 view_position(ivec2 p_pixel, float p_depth) {
-	vec4 pos = params.inv_projection * vec4(pixel_to_ndc(vec2(p_pixel)), p_depth, 1.0);
-	return pos.xyz / pos.w;
+// Shared low-discrepancy R2 tile jitter: keeps probes on a regular shifted grid each frame
+// so spatial filtering and B-spline gather are isotropic and free of tile-boundary seams.
+ivec2 frame_tile_jitter(uint p_frame, uint p_tile_size) {
+	vec2 r2 = fract(vec2(0.7548776662, 0.5698402910) * float(p_frame + 1u) + vec2(0.5));
+	return min(ivec2(r2 * float(p_tile_size)), ivec2(int(p_tile_size) - 1));
+}
+
+// Centered C1 quadratic B-spline basis (support [-1.5, 1.5], partition of unity on integer grid).
+vec2 bspline2(vec2 x) {
+	vec2 ax = abs(x);
+	vec2 inner = vec2(0.75) - ax * ax;
+	vec2 outer = max(vec2(0.0), vec2(1.5) - ax);
+	outer = 0.5 * outer * outer;
+	return mix(outer, inner, lessThan(ax, vec2(0.5)));
 }
 
 // The facing of the surface as the depth buffer sees it (flat per triangle), not
@@ -362,28 +393,31 @@ float world_trace(vec3 p_pos, vec3 p_normal, vec3 p_dir, float p_skip, out vec3 
 	vec3 normal_push = normal / max(abs_normal.x, max(abs_normal.y, abs_normal.z));
 
 	vec3 ray_pos = origin;
-	for (int attempt = 0; attempt < 3; attempt++) {
-		// 0: past what the screen trace saw free. 1: from the probe, as HDDAGI's
-		// reflections start (a ray grazing its own surface can be free on screen yet
-		// inside the surface's voxels). 2: from the probe, a cell and a half further.
+	float normal_bias_cells = clamp(hddagi.normal_bias, 0.75, 1.5);
+	for (int attempt = 0; attempt < 2; attempt++) {
+		// 0: just before where the screen trace last saw free space (backed off half a cell
+		//    so we don't land inside a wall we approached).
+		// 1: directly from the probe with tight normal bias (never punching through thin walls).
 		float skip = attempt == 0 ? p_skip : 0.0;
 		if (attempt == 0 && skip <= 0.0) {
 			continue;
 		}
-		vec3 pos = origin + dir * skip;
-		int cascade = find_cascade(pos);
+		int cascade = find_cascade(origin + dir * skip);
 		if (cascade < 0) {
-			r_radiance = radiance_cache_sample(pos, dir);
+			r_radiance = radiance_cache_sample(origin + dir * skip, dir);
 			return HIT_CACHE;
 		}
 		float to_cell = hddagi.cascades[cascade].to_cell;
-		// Out of the cell of the surface, as HDDAGI's reflections do; only less so where
-		// the ray has already risen that far above it.
+		if (attempt == 0) {
+			skip = max(0.0, skip - 0.5 / to_cell);
+		}
+		vec3 pos = origin + dir * skip;
+		// Out of the surface cell; reduced where the ray has already risen above it.
 		float height_cells = skip * max(dot(dir, normal), 0.0) * to_cell;
-		float bias = clamp(hddagi.reflection_bias - height_cells, 0.5, hddagi.reflection_bias);
+		float bias = clamp(normal_bias_cells - height_cells, 0.35, normal_bias_cells);
 		vec3 start_cell = (pos - hddagi.cascades[cascade].position) * to_cell + normal_push * bias;
-		if (attempt == 2) {
-			start_cell += dir * 1.5;
+		if (attempt == 1) {
+			start_cell += dir * 0.5;
 		}
 		int result = trace_voxels(start_cell, cascade, dir, r_radiance, ray_pos);
 		if (result == 0) {
@@ -400,14 +434,16 @@ float world_trace(vec3 p_pos, vec3 p_normal, vec3 p_dir, float p_skip, out vec3 
 
 /* Screen probes */
 
-vec3 sh_irradiance(ivec2 p_probe, vec3 p_normal) {
-	// L1 spherical harmonics, convolved with the clamped cosine: A0 = pi, A1 = 2pi/3.
-	vec4 basis = vec4(0.282095 * M_PI, vec3(0.488603 * 2.0 * M_PI / 3.0) * p_normal.yzx);
-	vec3 irradiance;
-	irradiance.r = dot(imageLoad(probe_sh, ivec2(p_probe.x * 3 + 0, p_probe.y)), basis);
-	irradiance.g = dot(imageLoad(probe_sh, ivec2(p_probe.x * 3 + 1, p_probe.y)), basis);
-	irradiance.b = dot(imageLoad(probe_sh, ivec2(p_probe.x * 3 + 2, p_probe.y)), basis);
-	return max(irradiance, vec3(0.0));
+// SH coefficients in probe_sh already include cosine-convolution & 1/pi normalization.
+vec3 sh_irradiance_eval(vec4 sh_r, vec4 sh_g, vec4 sh_b, vec4 n_basis) {
+	return max(vec3(dot(sh_r, n_basis), dot(sh_g, n_basis), dot(sh_b, n_basis)), vec3(0.0));
+}
+
+vec3 sh_irradiance(ivec2 p_probe, vec4 n_basis) {
+	vec4 r = imageLoad(probe_sh, ivec2(p_probe.x * 3 + 0, p_probe.y));
+	vec4 g = imageLoad(probe_sh, ivec2(p_probe.x * 3 + 1, p_probe.y));
+	vec4 b = imageLoad(probe_sh, ivec2(p_probe.x * 3 + 2, p_probe.y));
+	return sh_irradiance_eval(r, g, b, n_basis);
 }
 
 #ifdef MODE_TRACE
@@ -422,51 +458,94 @@ shared bool history_valid;
 
 // Importance sampling: threads with no ray of their own (below the surface, or a dim
 // direction resting this frame) trace one more ray into a bright direction instead.
-shared float importance_cdf[64]; // Inclusive prefix sum of the recipients' weights.
-shared uint donor_rank[64]; // Exclusive prefix count of the donors.
-shared vec4 extra_ray[64]; // rgb: radiance, a: hit type of a donated ray.
-shared int extra_target[64]; // The texel a donated ray went to, -1 if none.
+shared float importance_cdf[64]; // Prefix sum of the recipients' weights (reused for mean reduction).
+shared uint donor_rank[64]; // Prefix count of the donors.
+shared vec4 compact_ray[64]; // Compacted donor results [0..donor_count-1].
+shared int compact_target[64]; // Target texel for each compacted donor ray.
 
-// Marches the depth buffer; on a hit, reads last frame's lit scene there.
+// Marches the depth buffer using pre-projected clip-space interpolation and fast Z-only
+// reconstruction (no mat4*vec4 in the inner loop), with 1-step midpoint refinement and
+// gather-history depth validation to prevent disocclusion color leaks.
 // r_free: how far the ray went without passing behind anything.
 bool screen_trace(vec3 p_origin, vec3 p_dir, float p_jitter, out vec3 r_radiance, out float r_free) {
 	float max_distance = params.screen_trace_distance;
 	uint steps = params.screen_steps;
+	float inv_steps = 1.0 / float(steps);
+	vec2 screen_size_f = vec2(params.screen_size);
+
+	vec4 clip0 = params.projection * vec4(p_origin, 1.0);
+	vec4 clip1 = params.projection * vec4(p_origin + p_dir * max_distance, 1.0);
+	vec4 clip_delta = clip1 - clip0;
+	float z0 = p_origin.z;
+	float z_delta = p_dir.z * max_distance;
+
 	bool free = true;
 	r_free = 0.0;
-	for (uint i = 0; i < steps; i++) {
-		float s = (float(i) + p_jitter) / float(steps);
-		float t = max_distance * s * s;
-		vec3 p = p_origin + p_dir * t;
+	float prev_alpha = 0.0;
 
-		vec4 clip = params.projection * vec4(p, 1.0);
+	for (uint i = 0; i < steps; i++) {
+		float s = (float(i) + p_jitter) * inv_steps;
+		float alpha = s * s;
+		float t = max_distance * alpha;
+
+		vec4 clip = clip0 + clip_delta * alpha;
 		if (clip.w <= 0.0) {
 			return false;
 		}
 		vec2 ndc = clip.xy / clip.w;
-		vec2 pixelf = (ndc * 0.5 + 0.5) * vec2(params.screen_size) - 0.5;
-		if (any(lessThan(pixelf, vec2(0.0))) || any(greaterThanEqual(pixelf, vec2(params.screen_size)))) {
+		vec2 pixelf = (ndc * 0.5 + 0.5) * screen_size_f - 0.5;
+		if (any(lessThan(pixelf, vec2(0.0))) || any(greaterThanEqual(pixelf, screen_size_f))) {
 			return false;
 		}
 		ivec2 pixel = ivec2(pixelf + 0.5);
 
 		float depth = texelFetch(sampler2D(depth_buffer, linear_sampler), pixel, 0).r;
 		if (depth <= 0.0) {
+			prev_alpha = alpha;
 			continue; // Sky.
 		}
-		vec4 scene = params.inv_projection * vec4(pixel_to_ndc(vec2(pixel)), depth, 1.0);
-		scene.xyz /= scene.w;
+		float scene_z = view_z_from_depth(depth);
+		float ray_z = z0 + z_delta * alpha;
 
-		float thickness = max(0.1, t * 0.25);
-		float behind = scene.z - p.z; // View Z is negative: the ray is behind the surface when positive.
+		float thickness = max(0.08, t * 0.22);
+		float behind = scene_z - ray_z; // View Z is negative: positive when ray is behind surface.
 		if (behind > 0.0 && behind < thickness) {
-			vec4 prev_clip = params.prev_reprojection * vec4(view_to_world_dir(scene.xyz), 1.0);
+			// 1-step midpoint refinement to snap hit closer to actual surface intersection.
+			ivec2 hit_pixel = pixel;
+			float hit_depth = depth;
+			float mid_alpha = 0.5 * (prev_alpha + alpha);
+			vec4 mid_clip = clip0 + clip_delta * mid_alpha;
+			if (mid_clip.w > 0.0) {
+				vec2 mid_pixelf = ((mid_clip.xy / mid_clip.w) * 0.5 + 0.5) * screen_size_f - 0.5;
+				if (all(greaterThanEqual(mid_pixelf, vec2(0.0))) && all(lessThan(mid_pixelf, screen_size_f))) {
+					ivec2 mp = ivec2(mid_pixelf + 0.5);
+					float md = texelFetch(sampler2D(depth_buffer, linear_sampler), mp, 0).r;
+					if (md > 0.0) {
+						float mid_behind = view_z_from_depth(md) - (z0 + z_delta * mid_alpha);
+						if (mid_behind > 0.0 && mid_behind < max(0.08, max_distance * mid_alpha * 0.22)) {
+							hit_pixel = mp;
+							hit_depth = md;
+						}
+					}
+				}
+			}
+
+			vec3 scene_pos = view_position(hit_pixel, hit_depth);
+			vec4 prev_clip = params.prev_reprojection * vec4(view_to_world_dir(scene_pos), 1.0);
 			if (prev_clip.w <= 0.0) {
 				return false;
 			}
 			vec2 prev_uv = (prev_clip.xy / prev_clip.w) * 0.5 + 0.5;
 			if (any(lessThan(prev_uv, vec2(0.0))) || any(greaterThan(prev_uv, vec2(1.0)))) {
 				return false;
+			}
+			// Reject reprojected hits whose previous frame depth was a completely different surface.
+			if (bool(params.flags & FLAG_GATHER_HISTORY)) {
+				ivec2 prev_gi = clamp(ivec2(prev_uv * vec2(push.gi_size)), ivec2(0), push.gi_size - 1);
+				float prev_depth = imageLoad(gather_history, prev_gi).a;
+				if (prev_depth <= 0.0 || abs(prev_depth - prev_clip.w) > 0.25 * prev_clip.w + 0.15) {
+					return false;
+				}
 			}
 			r_radiance = textureLod(sampler2D(last_lit, linear_sampler), prev_uv, 0.0).rgb;
 			return true;
@@ -476,6 +555,7 @@ bool screen_trace(vec3 p_origin, vec3 p_dir, float p_jitter, out vec3 r_radiance
 		} else if (free) {
 			r_free = t;
 		}
+		prev_alpha = alpha;
 	}
 	return false;
 }
@@ -487,16 +567,22 @@ void main() {
 	uint tile_size = params.tile_size;
 
 	if (gl_LocalInvocationIndex == 0) {
-		// Where in its tile the probe goes this frame; tries a few pixels to stay off the sky.
+		// Place probe at the shared per-frame R2 tile jitter so all probes form a regular
+		// shifted grid; only fall back to alternative pixels inside the tile when that pixel is sky.
 		probe_valid = false;
 		history_valid = false;
 		ivec2 tile_origin = probe * int(tile_size);
+		ivec2 shared_jitter = frame_tile_jitter(params.frame, tile_size);
 		uint seed = hash(uint(probe.x) * 1973u + uint(probe.y) * 9277u + params.frame * 26699u);
 		for (uint i = 0; i < 4 && !probe_valid; i++) {
-			uint h = hash(seed + i * 7919u);
-			ivec2 local = ivec2(h % tile_size, (h >> 8) % tile_size);
-			if (i == 3) {
+			ivec2 local;
+			if (i == 0) {
+				local = shared_jitter;
+			} else if (i == 3) {
 				local = ivec2(tile_size / 2);
+			} else {
+				uint h = hash(seed + i * 7919u);
+				local = ivec2(h % tile_size, (h >> 8) % tile_size);
 			}
 			ivec2 pixel = min(tile_origin + local, params.screen_size - 1);
 			vec3 view_pos, shading_normal;
@@ -612,21 +698,20 @@ void main() {
 	// Low quality: half of the texels keep their history this frame, and give no ray away.
 	bool resting = bool(params.flags & FLAG_HALF_RAYS) && ((texel.x + texel.y + int(params.frame)) & 1) == 1 && history.a > 0.0;
 
-	// The probe's mean history brightness, through the CDF scan below (its last entry).
+	// The probe's mean history brightness via tree reduction (6 barriers instead of 13).
 	importance_cdf[index] = above ? history_luminance : 0.0;
 	donor_rank[index] = above ? 1u : 0u;
 	memoryBarrierShared();
 	barrier();
-	for (uint s = 1; s < 64; s <<= 1) {
-		float v = index >= s ? importance_cdf[index - s] : 0.0;
-		uint c = index >= s ? donor_rank[index - s] : 0u;
-		barrier();
-		importance_cdf[index] += v;
-		donor_rank[index] += c;
+	for (uint s = 32; s > 0; s >>= 1) {
+		if (index < s) {
+			importance_cdf[index] += importance_cdf[index + s];
+			donor_rank[index] += donor_rank[index + s];
+		}
 		memoryBarrierShared();
 		barrier();
 	}
-	float mean_luminance = importance_cdf[63] / max(float(donor_rank[63]), 1.0);
+	float mean_luminance = importance_cdf[0] / max(float(donor_rank[0]), 1.0);
 	barrier();
 
 	// Directions dim next to the rest (a quarter of the mean) trace every other frame
@@ -655,9 +740,10 @@ void main() {
 
 	vec3 ray_dir = dir;
 	int ray_target = int(index);
+	uint my_donor_slot = donor_rank[index] - 1u;
 	if (donor) {
 		// Stratified over the donors: the k-th one takes the k-th slice of the CDF.
-		float u = (float(donor_rank[index] - 1u) + hash_float(ray_seed + 3u)) / float(donor_count) * weight_total;
+		float u = (float(my_donor_slot) + hash_float(ray_seed + 3u)) / float(donor_count) * weight_total;
 		int lo = 0;
 		int hi = 63;
 		while (lo < hi) {
@@ -680,7 +766,8 @@ void main() {
 	float hit = HIT_NONE;
 	if (tracing) {
 		float free_distance = 0.0;
-		if (bool(params.flags & FLAG_SCREEN_TRACES)) {
+		// Screen trace requires a populated last_lit buffer (valid after frame 0).
+		if (bool(params.flags & FLAG_SCREEN_TRACES) && bool(params.flags & FLAG_HISTORY_VALID)) {
 			float depth = -probe_view_pos.z;
 			vec3 origin = probe_view_pos + probe_view_normal * (0.01 + depth * 0.005);
 			vec3 view_dir = mat3(params.inv_cam_basis) * ray_dir;
@@ -696,8 +783,11 @@ void main() {
 		radiance *= min(1.0, 16.0 / max(luminance, 0.0001));
 	}
 
-	extra_ray[index] = vec4(radiance, hit);
-	extra_target[index] = (donor && sampling) ? ray_target : -1;
+	// Compact donor rays into [0..donor_count-1] so the gather loop below scans ~half as many entries.
+	if (donor) {
+		compact_ray[my_donor_slot] = vec4(radiance, hit);
+		compact_target[my_donor_slot] = sampling ? ray_target : -1;
+	}
 	memoryBarrierShared();
 	barrier();
 
@@ -719,12 +809,12 @@ void main() {
 			last_hit = hit;
 		}
 	}
-	for (int k = 0; k < 64; k++) {
-		if (extra_target[k] == int(index)) {
-			sum += extra_ray[k].rgb;
+	for (uint k = 0u; k < donor_count; k++) {
+		if (compact_target[k] == int(index)) {
+			sum += compact_ray[k].rgb;
 			count += 1.0;
-			if (extra_ray[k].a != HIT_NONE) {
-				last_hit = extra_ray[k].a;
+			if (compact_ray[k].a != HIT_NONE) {
+				last_hit = compact_ray[k].a;
 			}
 		}
 	}
@@ -750,6 +840,10 @@ void main() {
 shared vec4 sh_r[64];
 shared vec4 sh_g[64];
 shared vec4 sh_b[64];
+shared vec4 s_center_pos;
+shared vec3 s_center_normal;
+shared float s_neighbor_weight[25];
+shared ivec2 s_neighbor_probe[25];
 
 void main() {
 	ivec2 probe = ivec2(gl_WorkGroupID.xy);
@@ -757,45 +851,66 @@ void main() {
 	ivec2 radiance_pos = probe * PROBE_OCT_SIZE + texel;
 	uint index = gl_LocalInvocationIndex;
 
-	vec4 center_pos = imageLoad(probe_position, probe);
+	if (index == 0) {
+		s_center_pos = imageLoad(probe_position, probe);
+		if (s_center_pos.w > 0.0) {
+			s_center_normal = imageLoad(probe_normal, probe).xyz;
+		}
+	}
+	memoryBarrierShared();
+	barrier();
+
+	// Sky tile: nothing reads radiance_filtered or probe_sh when probe_position.w <= 0.
+	if (s_center_pos.w <= 0.0) {
+		return;
+	}
+
+	const int radius = params.tile_size <= 8u ? 2 : 1;
+	const int width = radius * 2 + 1;
+	const int neighbor_count = width * width;
+	const bool do_filter = bool(params.flags & FLAG_SPATIAL_FILTER);
+
+	// Compute all 9 or 25 spatial filter neighbor weights ONCE per probe workgroup (instead of 64x).
+	if (do_filter && int(index) < neighbor_count) {
+		ivec2 offset = ivec2(int(index) % width, int(index) / width) - ivec2(radius);
+		ivec2 n = probe + offset;
+		s_neighbor_probe[index] = n;
+		float w = 0.0;
+		if (offset != ivec2(0) && all(greaterThanEqual(n, ivec2(0))) && all(lessThan(n, params.probe_count))) {
+			vec4 n_pos = imageLoad(probe_position, n);
+			if (n_pos.w > 0.0) {
+				vec3 n_normal = imageLoad(probe_normal, n).xyz;
+				vec3 diff = n_pos.xyz - s_center_pos.xyz;
+				// Symmetric plane distance + world distance guard prevents bleeding across coplanar gaps.
+				float plane_distance = max(abs(dot(diff, s_center_normal)), abs(dot(diff, n_normal)));
+				float tile_world = float(params.tile_size) * s_center_pos.w * params.pixel_angle;
+				float max_dist = tile_world * float(radius) * 3.5 + 0.25;
+				float dist_weight = 1.0 - smoothstep(max_dist * 0.5, max_dist, length(diff));
+				float surface_weight = (1.0 - smoothstep(0.5, 1.0, plane_distance / (0.05 * s_center_pos.w + 0.05))) * smoothstep(0.6, 0.9, dot(n_normal, s_center_normal)) * dist_weight;
+				if (surface_weight > 0.0) {
+					float neighbour_weight = pow(0.5, float(abs(offset.x) + abs(offset.y)) / float(radius));
+					w = neighbour_weight * surface_weight;
+				}
+			}
+		}
+		s_neighbor_weight[index] = w;
+	}
+	memoryBarrierShared();
+	barrier();
+
 	vec4 radiance = imageLoad(radiance_trace, radiance_pos);
 
-	if (center_pos.w > 0.0 && radiance.a > 0.0 && bool(params.flags & FLAG_SPATIAL_FILTER)) {
-		vec3 center_normal = imageLoad(probe_normal, probe).xyz;
+	if (radiance.a > 0.0 && do_filter) {
 		vec3 accum = radiance.rgb;
 		float weight_accum = 1.0;
-		// The probes around over about the same screen area whatever the tile size: 3x3
-		// with 16 px tiles, 5x5 with 8 px ones. The weight halves every tile_size*radius
-		// pixels away in each axis (sides 0.5, diagonals 0.25 for 3x3), so that an outlier
-		// spreads as a soft blob and not as a cross.
-		const int radius = params.tile_size <= 8u ? 2 : 1;
-		const int width = radius * 2 + 1;
-		for (int i = 0; i < width * width; i++) {
-			ivec2 offset = ivec2(i % width, i / width) - ivec2(radius);
-			if (offset == ivec2(0)) {
-				continue;
-			}
-			float neighbour_weight = pow(0.5, float(abs(offset.x) + abs(offset.y)) / float(radius));
-			ivec2 n = probe + offset;
-			if (any(lessThan(n, ivec2(0))) || any(greaterThanEqual(n, params.probe_count))) {
-				continue;
-			}
-			vec4 n_pos = imageLoad(probe_position, n);
-			if (n_pos.w <= 0.0) {
-				continue;
-			}
-			vec3 n_normal = imageLoad(probe_normal, n).xyz;
-			float plane_distance = abs(dot(n_pos.xyz - center_pos.xyz, center_normal));
-			// Soft edges: a neighbour that is only just on the plane counts a little, so that
-			// it does not switch on and off as the probes move around in their tiles.
-			float surface_weight = (1.0 - smoothstep(0.5, 1.0, plane_distance / (0.05 * center_pos.w + 0.05))) * smoothstep(0.6, 0.9, dot(n_normal, center_normal));
-			if (surface_weight <= 0.0) {
-				continue;
-			}
-			vec4 n_radiance = imageLoad(radiance_trace, n * PROBE_OCT_SIZE + texel);
-			if (n_radiance.a > 0.0) {
-				accum += n_radiance.rgb * neighbour_weight * surface_weight;
-				weight_accum += neighbour_weight * surface_weight;
+		for (int i = 0; i < neighbor_count; i++) {
+			float w = s_neighbor_weight[i];
+			if (w > 0.0) {
+				vec4 n_radiance = imageLoad(radiance_trace, s_neighbor_probe[i] * PROBE_OCT_SIZE + texel);
+				if (n_radiance.a > 0.0) {
+					accum += n_radiance.rgb * w;
+					weight_accum += w;
+				}
 			}
 		}
 		radiance.rgb = accum / weight_accum;
@@ -803,11 +918,21 @@ void main() {
 
 	imageStore(radiance_filtered, radiance_pos, radiance);
 
-	// Project on L1 spherical harmonics; every texel covers about 4pi/64 sr.
+	// Project onto L1 spherical harmonics with exact octahedral texel solid angle
+	// (fixes the 3.43x area distortion between octahedron vertices and face centers),
+	// pre-convolved with the clamped cosine and normalized by 1/pi:
+	//   L0 = 1/(4*pi), L1 = 1/(2*pi) * dir.yzx
 	vec4 r = vec4(0.0), g = vec4(0.0), b = vec4(0.0);
 	if (radiance.a > 0.0) {
-		vec3 dir = octahedron_decode((vec2(texel) + 0.5) / float(PROBE_OCT_SIZE));
-		vec4 basis = vec4(0.282095, 0.488603 * dir.yzx) * (4.0 * M_PI / 64.0);
+		vec2 f = ((vec2(texel) + 0.5) / float(PROBE_OCT_SIZE)) * 2.0 - 1.0;
+		vec3 oct_p = vec3(f.x, f.y, 1.0 - abs(f.x) - abs(f.y));
+		float t = max(-oct_p.z, 0.0);
+		oct_p.x += oct_p.x >= 0.0 ? -t : t;
+		oct_p.y += oct_p.y >= 0.0 ? -t : t;
+		float inv_len = inversesqrt(dot(oct_p, oct_p));
+		vec3 dir = oct_p * inv_len;
+		float solid_angle = (4.0 / float(PROBE_OCT_SIZE * PROBE_OCT_SIZE)) * (inv_len * inv_len * inv_len);
+		vec4 basis = vec4(1.0 / (4.0 * M_PI), (1.0 / (2.0 * M_PI)) * dir.yzx) * solid_angle;
 		r = basis * radiance.r;
 		g = basis * radiance.g;
 		b = basis * radiance.b;
@@ -840,14 +965,51 @@ void main() {
 
 #ifdef MODE_GATHER
 
-// Where a probe actually sits on the screen: in a different pixel of its tile each frame.
+shared vec4 s_probe_pos[64];
+shared vec4 s_probe_norm[64];
+shared vec4 s_probe_sh_r[64];
+shared vec4 s_probe_sh_g[64];
+shared vec4 s_probe_sh_b[64];
+
+// Where a probe actually sits on the screen: shared R2 jitter or sky-edge fallback offset.
 vec2 probe_pixel(ivec2 p_probe, float p_packed_pixel) {
 	int packed_pixel = int(p_packed_pixel + 0.5);
-	return vec2(p_probe * int(params.tile_size) + ivec2(packed_pixel % 16, packed_pixel / 16)) + 0.5;
+	return vec2(p_probe * int(params.tile_size) + ivec2(packed_pixel & 15, packed_pixel >> 4)) + 0.5;
 }
 
 void main() {
 	ivec2 gi_pos = ivec2(gl_GlobalInvocationID.xy);
+	float tile = float(params.tile_size);
+	vec2 jitter_origin = vec2(frame_tile_jitter(params.frame, params.tile_size)) + 0.5;
+
+	// Cooperative preload of all probes needed by this 8x8 GI workgroup into shared memory.
+	ivec2 wg_gi_min = ivec2(gl_WorkGroupID.xy) * GROUP_SIZE;
+	ivec2 wg_gi_max = min(wg_gi_min + ivec2(GROUP_SIZE - 1), push.gi_size - 1);
+	vec2 wg_px_min = vec2(min(wg_gi_min << push.res_shift, params.screen_size - 1)) + 0.5;
+	vec2 wg_px_max = vec2(min(wg_gi_max << push.res_shift, params.screen_size - 1)) + 0.5;
+	ivec2 s_probe_min = max(ivec2(floor((wg_px_min - jitter_origin) / tile + 0.5)) - ivec2(1), ivec2(0));
+	ivec2 s_probe_max = min(ivec2(floor((wg_px_max - jitter_origin) / tile + 0.5)) + ivec2(1), params.probe_count - 1);
+	ivec2 s_probe_span = max(s_probe_max - s_probe_min + ivec2(1), ivec2(0));
+	uint total_probes = uint(s_probe_span.x * s_probe_span.y);
+	bool use_shared = total_probes > 0u && total_probes <= 64u;
+
+	if (use_shared) {
+		uint idx = gl_LocalInvocationIndex;
+		if (idx < total_probes) {
+			ivec2 p_coord = s_probe_min + ivec2(int(idx) % s_probe_span.x, int(idx) / s_probe_span.x);
+			vec4 p_pos = imageLoad(probe_position, p_coord);
+			s_probe_pos[idx] = p_pos;
+			if (p_pos.w > 0.0) {
+				s_probe_norm[idx] = imageLoad(probe_normal, p_coord);
+				s_probe_sh_r[idx] = imageLoad(probe_sh, ivec2(p_coord.x * 3 + 0, p_coord.y));
+				s_probe_sh_g[idx] = imageLoad(probe_sh, ivec2(p_coord.x * 3 + 1, p_coord.y));
+				s_probe_sh_b[idx] = imageLoad(probe_sh, ivec2(p_coord.x * 3 + 2, p_coord.y));
+			}
+		}
+	}
+	memoryBarrierShared();
+	barrier();
+
 	if (any(greaterThanEqual(gi_pos, push.gi_size))) {
 		return;
 	}
@@ -858,83 +1020,94 @@ void main() {
 		imageStore(gather_result, gi_pos, vec4(0.0));
 		return;
 	}
-	vec3 world_pos = view_to_world_dir(view_pos) + params.cam_origin.xyz;
-	// The shading normal (normal map included) picks the direction the irradiance is read
-	// in; the geometric one is what decides which probes lie on the same surface.
+	vec3 cam_rel_pos = view_to_world_dir(view_pos);
+	vec3 world_pos = cam_rel_pos + params.cam_origin.xyz;
+	// The shading normal (normal map included) evaluates the SH irradiance;
+	// the geometric normal decides which probes lie on the same surface.
 	vec3 normal = normalize(view_to_world_dir(view_normal));
 	vec3 geo_normal = normalize(view_to_world_dir(fetch_geometric_normal(pixel, view_pos, view_normal)));
+	vec4 n_basis = vec4(1.0, normal.yzx);
 	float depth = -view_pos.z;
-	float tile = float(params.tile_size);
 
 	vec2 pixel_center = vec2(pixel) + 0.5;
-	ivec2 base = ivec2(floor(pixel_center / tile - 0.5));
+	ivec2 center_probe = ivec2(floor((pixel_center - jitter_origin) / tile + 0.5));
+	float tile_world = tile * depth * params.pixel_angle;
+	float inv_plane_tol = 1.0 / max(tile_world * 0.5, 0.025 * depth + 0.02);
 
 	vec3 irradiance = vec3(0.0);
 	float weight_accum = 0.0;
 
-	// The four tiles nearest, each weighted by how near its probe really is (not its
-	// tile's middle: the probe moves about its tile, and so would the light with it).
-	for (int i = 0; i < 4; i++) {
-		ivec2 probe = clamp(base + ivec2(i & 1, i >> 1), ivec2(0), params.probe_count - 1);
-		vec4 p = imageLoad(probe_position, probe);
-		if (p.w <= 0.0) {
+	// C1-continuous 3x3 quadratic B-spline gather over the regular shifted probe grid.
+	// Value AND first derivative hit 0 cleanly at the 3x3 boundary -> zero square tile seams.
+	for (int dy = -1; dy <= 1; dy++) {
+		int py = center_probe.y + dy;
+		if (py < 0 || py >= params.probe_count.y) {
 			continue;
 		}
-		vec4 p_normal = imageLoad(probe_normal, probe);
-		vec2 tent = max(vec2(0.0), 1.0 - abs(pixel_center - probe_pixel(probe, p_normal.w)) / (tile * 1.5));
-		float weight = tent.x * tent.y;
-		float plane_distance = abs(dot(p.xyz - world_pos, geo_normal));
-		weight *= exp(-plane_distance / (0.02 * depth + 0.02));
-		weight *= smoothstep(0.5, 0.9, dot(geo_normal, p_normal.xyz));
-		if (weight > 0.0) {
-			irradiance += sh_irradiance(probe, normal) * weight;
-			weight_accum += weight;
-		}
-	}
-
-	// Where little fits around (a corner, a thin object), the probes of the 3x3 tiles that
-	// face the same way fill in, in the share that is missing: a smooth change, not a
-	// switch between the two ways of weighting, which showed as pixels flickering.
-	const float full_weight = 0.1;
-	if (weight_accum < full_weight) {
-		vec3 fallback = vec3(0.0);
-		float fallback_weight = 0.0;
-		ivec2 center = ivec2(pixel_center / tile);
-		for (int y = -1; y <= 1; y++) {
-			for (int x = -1; x <= 1; x++) {
-				ivec2 probe = clamp(center + ivec2(x, y), ivec2(0), params.probe_count - 1);
-				vec4 p = imageLoad(probe_position, probe);
+		for (int dx = -1; dx <= 1; dx++) {
+			int px = center_probe.x + dx;
+			if (px < 0 || px >= params.probe_count.x) {
+				continue;
+			}
+			ivec2 probe = ivec2(px, py);
+			vec4 p;
+			vec4 p_normal;
+			vec4 sh_r = vec4(0.0);
+			vec4 sh_g = vec4(0.0);
+			vec4 sh_b = vec4(0.0);
+			if (use_shared) {
+				int s_idx = (py - s_probe_min.y) * s_probe_span.x + (px - s_probe_min.x);
+				p = s_probe_pos[s_idx];
 				if (p.w <= 0.0) {
 					continue;
 				}
-				vec4 p_normal = imageLoad(probe_normal, probe);
-				vec2 tent = max(vec2(0.0), 1.0 - abs(pixel_center - probe_pixel(probe, p_normal.w)) / (tile * 2.5));
-				float plane_distance = abs(dot(p.xyz - world_pos, geo_normal));
-				float weight = tent.x * tent.y * smoothstep(0.2, 0.8, dot(geo_normal, p_normal.xyz)) / (1.0 + plane_distance * 4.0);
-				if (weight > 0.0) {
-					fallback += sh_irradiance(probe, normal) * weight;
-					fallback_weight += weight;
+				p_normal = s_probe_norm[s_idx];
+				sh_r = s_probe_sh_r[s_idx];
+				sh_g = s_probe_sh_g[s_idx];
+				sh_b = s_probe_sh_b[s_idx];
+			} else {
+				p = imageLoad(probe_position, probe);
+				if (p.w <= 0.0) {
+					continue;
 				}
+				p_normal = imageLoad(probe_normal, probe);
 			}
-		}
-		if (fallback_weight > 0.0001) {
-			float share = full_weight - weight_accum;
-			irradiance += fallback / fallback_weight * share;
-			weight_accum += share;
-		} else if (weight_accum < 0.0001) {
-			imageStore(gather_result, gi_pos, vec4(0.0));
-			return; // HDDAGI's own gather stays.
+
+			vec2 b_w = bspline2((pixel_center - probe_pixel(probe, p_normal.w)) / tile);
+			float spatial_weight = b_w.x * b_w.y;
+			if (spatial_weight <= 0.0) {
+				continue;
+			}
+
+			vec3 diff = p.xyz - world_pos;
+			float plane_distance = max(abs(dot(diff, geo_normal)), abs(dot(diff, p_normal.xyz)));
+			float geom_weight = exp(-plane_distance * inv_plane_tol) * smoothstep(0.35, 0.9, dot(geo_normal, p_normal.xyz));
+			float weight = spatial_weight * geom_weight;
+			if (weight > 0.0) {
+				vec3 probe_irr = use_shared ? sh_irradiance_eval(sh_r, sh_g, sh_b, n_basis) : sh_irradiance(probe, n_basis);
+				irradiance += probe_irr * weight;
+				weight_accum += weight;
+			}
 		}
 	}
 
-	vec3 ambient = irradiance / weight_accum / M_PI * hddagi.energy;
+	vec3 ambient;
+	if (weight_accum > 0.0001) {
+		ambient = (irradiance / weight_accum) * hddagi.energy;
+	} else {
+		// Thin/silhouette fallback: sample HDDAGI's world radiance cache directly so we never
+		// depend on gi.glsl's diffuse buffer.
+		vec3 h_pos = to_hddagi_space(cam_rel_pos);
+		vec3 h_norm = normalize(to_hddagi_space(normal));
+		int cascade = find_cascade(h_pos);
+		float cell_bias = cascade >= 0 ? hddagi.normal_bias / hddagi.cascades[cascade].to_cell : 0.0;
+		ambient = radiance_cache_sample(h_pos + h_norm * cell_bias, h_norm) * hddagi.energy;
+	}
 
-	// What is left of the noise (probes moving about their tiles, rays) is averaged over
-	// frames, per pixel: last frame's result of the same surface point, reprojected, and
-	// only as far as it was the same surface (by depth) and has not changed a lot (a light
-	// that moves, a door that opens, goes through at once; flicker is a few percent).
+	// Per-pixel temporal filter: averages residual jitter/ray noise while passing both
+	// brightness and color changes immediately.
 	if (bool(params.flags & FLAG_GATHER_HISTORY)) {
-		vec4 prev_clip = params.prev_reprojection * vec4(view_to_world_dir(view_pos), 1.0);
+		vec4 prev_clip = params.prev_reprojection * vec4(cam_rel_pos, 1.0);
 		if (prev_clip.w > 0.0) {
 			vec2 prev_pixel = ((prev_clip.xy / prev_clip.w) * 0.5 + 0.5) * vec2(params.screen_size);
 			vec2 src_pos = (prev_pixel - 0.5) / float(1 << push.res_shift);
@@ -960,10 +1133,7 @@ void main() {
 			}
 			if (history_weight > 0.1) {
 				vec3 history = history_sum / history_weight;
-				const vec3 luminance_weights = vec3(0.2126, 0.7152, 0.0722);
-				float current_luminance = dot(ambient, luminance_weights);
-				float history_luminance = dot(history, luminance_weights);
-				float change = abs(current_luminance - history_luminance) / (max(current_luminance, history_luminance) + 0.03);
+				float change = length(ambient - history) / (max(length(ambient), length(history)) + 0.03);
 				float alpha = mix(GATHER_ALPHA, 1.0, smoothstep(0.25, 0.8, change));
 				alpha = mix(1.0, alpha, smoothstep(0.1, 0.6, history_weight));
 				ambient = mix(history, ambient, alpha);
@@ -972,8 +1142,7 @@ void main() {
 	}
 	imageStore(gather_result, gi_pos, vec4(ambient, depth));
 	imageStore(ambient_buffer, gi_pos, uvec4(rgbe_encode(ambient)));
-	vec4 blend = imageLoad(blend_buffer, gi_pos);
-	imageStore(blend_buffer, gi_pos, vec4(1.0, blend.g, 0.0, 0.0));
+	// blend_buffer.r already holds gi.glsl's exact outer-cascade fade (1.0 inside, smooth fade at boundary).
 }
 #endif // MODE_GATHER
 

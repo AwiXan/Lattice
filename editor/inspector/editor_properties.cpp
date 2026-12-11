@@ -48,6 +48,7 @@
 #include "editor/inspector/editor_properties_array_dict.h"
 #include "editor/inspector/editor_properties_vector.h"
 #include "editor/inspector/editor_resource_picker.h"
+#include "editor/inspector/multi_node_edit.h"
 #include "editor/inspector/property_selector.h"
 #include "editor/scene/scene_tree_editor.h"
 #include "editor/script/syntax_highlighters.h"
@@ -3301,6 +3302,22 @@ Node *EditorPropertyNodePath::get_base_node() {
 	}
 
 	if (!base_node) {
+		if (MultiNodeEdit *mne = Object::cast_to<MultiNodeEdit>(get_edited_object())) {
+			base_node = mne->get_scene_root();
+		}
+	}
+
+	if (!base_node && get_parent_inspector() && get_parent_inspector()->get_root_inspector()) {
+		Object *root_edited = get_parent_inspector()->get_root_inspector()->get_edited_object();
+		base_node = Object::cast_to<Node>(root_edited);
+		if (!base_node) {
+			if (MultiNodeEdit *mne = Object::cast_to<MultiNodeEdit>(root_edited)) {
+				base_node = mne->get_scene_root();
+			}
+		}
+	}
+
+	if (!base_node) {
 		base_node = Object::cast_to<Node>(InspectorDock::get_inspector_singleton()->get_edited_object());
 	}
 	if (!base_node) {
@@ -3457,7 +3474,8 @@ void EditorPropertyResource::_resource_changed(const Ref<Resource> &p_resource) 
 	if (get_edited_object() && s.is_valid() && get_edited_property() == CoreStringName(script)) {
 		is_script = true;
 		InspectorDock::get_singleton()->store_script_properties(get_edited_object());
-		s->call("set_instance_base_type", get_edited_object()->get_class());
+		MultiNodeEdit *mne = Object::cast_to<MultiNodeEdit>(get_edited_object());
+		s->call("set_instance_base_type", mne ? mne->get_edited_class_name() : get_edited_object()->get_class_name());
 	}
 
 	// Prevent the creation of invalid ViewportTextures when possible.
@@ -3571,6 +3589,22 @@ bool EditorPropertyResource::_should_stop_editing() const {
 
 Node *EditorPropertyResource::_get_base_node() {
 	Node *base_node = Object::cast_to<Node>(get_edited_object());
+
+	if (!base_node) {
+		if (MultiNodeEdit *mne = Object::cast_to<MultiNodeEdit>(get_edited_object())) {
+			base_node = mne->get_scene_root();
+		}
+	}
+
+	if (!base_node && get_parent_inspector() && get_parent_inspector()->get_root_inspector()) {
+		Object *root_edited = get_parent_inspector()->get_root_inspector()->get_edited_object();
+		base_node = Object::cast_to<Node>(root_edited);
+		if (!base_node) {
+			if (MultiNodeEdit *mne = Object::cast_to<MultiNodeEdit>(root_edited)) {
+				base_node = mne->get_scene_root();
+			}
+		}
+	}
 
 	if (!base_node) {
 		base_node = Object::cast_to<Node>(InspectorDock::get_inspector_singleton()->get_edited_object());

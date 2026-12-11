@@ -635,6 +635,126 @@ float Environment::get_dynamic_gi_occlusion_bias() const {
 	return dynamic_gi_occlusion_bias;
 }
 
+void Environment::set_dynamic_gi_last_cascade_fade(float p_fade) {
+	dynamic_gi_last_cascade_fade = CLAMP(p_fade, 0.0f, 1.0f);
+	_update_dynamic_gi();
+}
+
+float Environment::get_dynamic_gi_last_cascade_fade() const {
+	return dynamic_gi_last_cascade_fade;
+}
+
+void Environment::set_dynamic_gi_sky_energy(float p_energy) {
+	dynamic_gi_sky_energy = MAX(0.0f, p_energy);
+	_update_dynamic_gi();
+}
+
+float Environment::get_dynamic_gi_sky_energy() const {
+	return dynamic_gi_sky_energy;
+}
+
+void Environment::set_dynamic_gi_diffuse_energy(float p_energy) {
+	dynamic_gi_diffuse_energy = MAX(0.0f, p_energy);
+	_update_dynamic_gi();
+}
+
+float Environment::get_dynamic_gi_diffuse_energy() const {
+	return dynamic_gi_diffuse_energy;
+}
+
+void Environment::set_dynamic_gi_specular_energy(float p_energy) {
+	dynamic_gi_specular_energy = MAX(0.0f, p_energy);
+	_update_dynamic_gi();
+}
+
+float Environment::get_dynamic_gi_specular_energy() const {
+	return dynamic_gi_specular_energy;
+}
+
+void Environment::set_dynamic_gi_bounce_saturation(float p_saturation) {
+	dynamic_gi_bounce_saturation = MAX(0.0f, p_saturation);
+	_update_dynamic_gi();
+}
+
+float Environment::get_dynamic_gi_bounce_saturation() const {
+	return dynamic_gi_bounce_saturation;
+}
+
+void Environment::set_dynamic_gi_saturation(float p_saturation) {
+	dynamic_gi_saturation = MAX(0.0f, p_saturation);
+	_update_dynamic_gi();
+}
+
+float Environment::get_dynamic_gi_saturation() const {
+	return dynamic_gi_saturation;
+}
+
+void Environment::set_dynamic_gi_probe_filter_strength(float p_strength) {
+	dynamic_gi_probe_filter_strength = MAX(0.0f, p_strength);
+	_update_dynamic_gi();
+}
+
+float Environment::get_dynamic_gi_probe_filter_strength() const {
+	return dynamic_gi_probe_filter_strength;
+}
+
+void Environment::set_dynamic_gi_reflection_roughness_threshold(float p_threshold) {
+	dynamic_gi_reflection_roughness_threshold = CLAMP(p_threshold, 0.05f, 0.99f);
+	_update_dynamic_gi();
+}
+
+float Environment::get_dynamic_gi_reflection_roughness_threshold() const {
+	return dynamic_gi_reflection_roughness_threshold;
+}
+
+void Environment::set_dynamic_gi_reflection_filter_strength(float p_strength) {
+	dynamic_gi_reflection_filter_strength = MAX(0.0f, p_strength);
+	_update_dynamic_gi();
+}
+
+float Environment::get_dynamic_gi_reflection_filter_strength() const {
+	return dynamic_gi_reflection_filter_strength;
+}
+
+void Environment::set_dynamic_gi_normal_weight(float p_weight) {
+	dynamic_gi_normal_weight = MAX(0.0f, p_weight);
+	_update_dynamic_gi();
+}
+
+float Environment::get_dynamic_gi_normal_weight() const {
+	return dynamic_gi_normal_weight;
+}
+
+void Environment::set_dynamic_gi_frames_to_converge(DynamicGIFramesToConverge p_frames) {
+	ERR_FAIL_INDEX(p_frames, DYNAMIC_GI_CONVERGE_MAX);
+	dynamic_gi_frames_to_converge = p_frames;
+	_update_dynamic_gi();
+}
+
+Environment::DynamicGIFramesToConverge Environment::get_dynamic_gi_frames_to_converge() const {
+	return dynamic_gi_frames_to_converge;
+}
+
+void Environment::set_dynamic_gi_frames_to_update_light(DynamicGIFramesToUpdateLight p_frames) {
+	ERR_FAIL_INDEX(p_frames, DYNAMIC_GI_UPDATE_LIGHT_MAX);
+	dynamic_gi_frames_to_update_light = p_frames;
+	_update_dynamic_gi();
+}
+
+Environment::DynamicGIFramesToUpdateLight Environment::get_dynamic_gi_frames_to_update_light() const {
+	return dynamic_gi_frames_to_update_light;
+}
+
+void Environment::set_dynamic_gi_inactive_probe_frames(DynamicGIInactiveProbeFrames p_frames) {
+	ERR_FAIL_INDEX(p_frames, DYNAMIC_GI_INACTIVE_PROBE_MAX);
+	dynamic_gi_inactive_probe_frames = p_frames;
+	_update_dynamic_gi();
+}
+
+Environment::DynamicGIInactiveProbeFrames Environment::get_dynamic_gi_inactive_probe_frames() const {
+	return dynamic_gi_inactive_probe_frames;
+}
+
 void Environment::_update_dynamic_gi() {
 	RS::get_singleton()->environment_set_hddagi(
 			environment,
@@ -652,6 +772,23 @@ void Environment::_update_dynamic_gi() {
 			dynamic_gi_occlusion_bias,
 			dynamic_gi_filter_reflections,
 			dynamic_gi_filter_ambient);
+	RS::get_singleton()->environment_set_hddagi_lighting(
+			environment,
+			dynamic_gi_diffuse_energy,
+			dynamic_gi_specular_energy,
+			dynamic_gi_sky_energy,
+			dynamic_gi_saturation,
+			dynamic_gi_bounce_saturation,
+			dynamic_gi_normal_weight,
+			dynamic_gi_last_cascade_fade);
+	RS::get_singleton()->environment_set_hddagi_filtering_and_quality(
+			environment,
+			dynamic_gi_probe_filter_strength,
+			dynamic_gi_reflection_roughness_threshold,
+			dynamic_gi_reflection_filter_strength,
+			int(dynamic_gi_frames_to_converge) - 1,
+			int(dynamic_gi_frames_to_update_light) - 1,
+			int(dynamic_gi_inactive_probe_frames) - 1);
 }
 
 // Glow
@@ -1518,6 +1655,32 @@ void Environment::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("is_dynamic_gi_filtering_ambient"), &Environment::is_dynamic_gi_filtering_ambient);
 	ClassDB::bind_method(D_METHOD("set_dynamic_gi_filter_reflections", "enable"), &Environment::set_dynamic_gi_filter_reflections);
 	ClassDB::bind_method(D_METHOD("is_dynamic_gi_filtering_reflections"), &Environment::is_dynamic_gi_filtering_reflections);
+	ClassDB::bind_method(D_METHOD("set_dynamic_gi_last_cascade_fade", "fade"), &Environment::set_dynamic_gi_last_cascade_fade);
+	ClassDB::bind_method(D_METHOD("get_dynamic_gi_last_cascade_fade"), &Environment::get_dynamic_gi_last_cascade_fade);
+	ClassDB::bind_method(D_METHOD("set_dynamic_gi_sky_energy", "energy"), &Environment::set_dynamic_gi_sky_energy);
+	ClassDB::bind_method(D_METHOD("get_dynamic_gi_sky_energy"), &Environment::get_dynamic_gi_sky_energy);
+	ClassDB::bind_method(D_METHOD("set_dynamic_gi_diffuse_energy", "energy"), &Environment::set_dynamic_gi_diffuse_energy);
+	ClassDB::bind_method(D_METHOD("get_dynamic_gi_diffuse_energy"), &Environment::get_dynamic_gi_diffuse_energy);
+	ClassDB::bind_method(D_METHOD("set_dynamic_gi_specular_energy", "energy"), &Environment::set_dynamic_gi_specular_energy);
+	ClassDB::bind_method(D_METHOD("get_dynamic_gi_specular_energy"), &Environment::get_dynamic_gi_specular_energy);
+	ClassDB::bind_method(D_METHOD("set_dynamic_gi_bounce_saturation", "saturation"), &Environment::set_dynamic_gi_bounce_saturation);
+	ClassDB::bind_method(D_METHOD("get_dynamic_gi_bounce_saturation"), &Environment::get_dynamic_gi_bounce_saturation);
+	ClassDB::bind_method(D_METHOD("set_dynamic_gi_saturation", "saturation"), &Environment::set_dynamic_gi_saturation);
+	ClassDB::bind_method(D_METHOD("get_dynamic_gi_saturation"), &Environment::get_dynamic_gi_saturation);
+	ClassDB::bind_method(D_METHOD("set_dynamic_gi_probe_filter_strength", "strength"), &Environment::set_dynamic_gi_probe_filter_strength);
+	ClassDB::bind_method(D_METHOD("get_dynamic_gi_probe_filter_strength"), &Environment::get_dynamic_gi_probe_filter_strength);
+	ClassDB::bind_method(D_METHOD("set_dynamic_gi_reflection_roughness_threshold", "threshold"), &Environment::set_dynamic_gi_reflection_roughness_threshold);
+	ClassDB::bind_method(D_METHOD("get_dynamic_gi_reflection_roughness_threshold"), &Environment::get_dynamic_gi_reflection_roughness_threshold);
+	ClassDB::bind_method(D_METHOD("set_dynamic_gi_reflection_filter_strength", "strength"), &Environment::set_dynamic_gi_reflection_filter_strength);
+	ClassDB::bind_method(D_METHOD("get_dynamic_gi_reflection_filter_strength"), &Environment::get_dynamic_gi_reflection_filter_strength);
+	ClassDB::bind_method(D_METHOD("set_dynamic_gi_normal_weight", "weight"), &Environment::set_dynamic_gi_normal_weight);
+	ClassDB::bind_method(D_METHOD("get_dynamic_gi_normal_weight"), &Environment::get_dynamic_gi_normal_weight);
+	ClassDB::bind_method(D_METHOD("set_dynamic_gi_frames_to_converge", "frames"), &Environment::set_dynamic_gi_frames_to_converge);
+	ClassDB::bind_method(D_METHOD("get_dynamic_gi_frames_to_converge"), &Environment::get_dynamic_gi_frames_to_converge);
+	ClassDB::bind_method(D_METHOD("set_dynamic_gi_frames_to_update_light", "frames"), &Environment::set_dynamic_gi_frames_to_update_light);
+	ClassDB::bind_method(D_METHOD("get_dynamic_gi_frames_to_update_light"), &Environment::get_dynamic_gi_frames_to_update_light);
+	ClassDB::bind_method(D_METHOD("set_dynamic_gi_inactive_probe_frames", "frames"), &Environment::set_dynamic_gi_inactive_probe_frames);
+	ClassDB::bind_method(D_METHOD("get_dynamic_gi_inactive_probe_frames"), &Environment::get_dynamic_gi_inactive_probe_frames);
 
 	ADD_GROUP("DynamicGI", "dynamic_gi_");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "dynamic_gi_enabled", PROPERTY_HINT_GROUP_ENABLE), "set_dynamic_gi_enabled", "is_dynamic_gi_enabled");
@@ -1529,22 +1692,39 @@ void Environment::_bind_methods() {
 	// as they're derived from `dynamic_gi_min_cell_size`.
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "dynamic_gi_cascade0_distance", PROPERTY_HINT_RANGE, "0.1,16384,0.1,or_greater", PROPERTY_USAGE_EDITOR), "set_dynamic_gi_cascade0_distance", "get_dynamic_gi_cascade0_distance");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "dynamic_gi_max_distance", PROPERTY_HINT_RANGE, "0.1,16384,0.1,or_greater", PROPERTY_USAGE_EDITOR), "set_dynamic_gi_max_distance", "get_dynamic_gi_max_distance");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "dynamic_gi_last_cascade_fade", PROPERTY_HINT_RANGE, "0,1,0.01"), "set_dynamic_gi_last_cascade_fade", "get_dynamic_gi_last_cascade_fade");
 
 	ADD_SUBGROUP("Light", "dynamic_gi_");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "dynamic_gi_read_sky_light"), "set_dynamic_gi_read_sky_light", "is_dynamic_gi_reading_sky_light");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "dynamic_gi_sky_energy", PROPERTY_HINT_RANGE, "0,16,0.01,or_greater"), "set_dynamic_gi_sky_energy", "get_dynamic_gi_sky_energy");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "dynamic_gi_energy", PROPERTY_HINT_RANGE, "0,16,0.01,or_greater"), "set_dynamic_gi_energy", "get_dynamic_gi_energy");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "dynamic_gi_diffuse_energy", PROPERTY_HINT_RANGE, "0,16,0.01,or_greater"), "set_dynamic_gi_diffuse_energy", "get_dynamic_gi_diffuse_energy");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "dynamic_gi_specular_energy", PROPERTY_HINT_RANGE, "0,16,0.01,or_greater"), "set_dynamic_gi_specular_energy", "get_dynamic_gi_specular_energy");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "dynamic_gi_bounce_feedback", PROPERTY_HINT_RANGE, "0,1.99,0.01"), "set_dynamic_gi_bounce_feedback", "get_dynamic_gi_bounce_feedback");
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "dynamic_gi_energy"), "set_dynamic_gi_energy", "get_dynamic_gi_energy");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "dynamic_gi_bounce_saturation", PROPERTY_HINT_RANGE, "0,2,0.01"), "set_dynamic_gi_bounce_saturation", "get_dynamic_gi_bounce_saturation");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "dynamic_gi_saturation", PROPERTY_HINT_RANGE, "0,2,0.01"), "set_dynamic_gi_saturation", "get_dynamic_gi_saturation");
 
-	ADD_SUBGROUP("Filter", "dynamic_gi_filter_");
-	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "dynamic_gi_filter_probes"), "set_dynamic_gi_filter_probes", "is_dynamic_gi_filtering_probes");
-	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "dynamic_gi_filter_ambient"), "set_dynamic_gi_filter_ambient", "is_dynamic_gi_filtering_ambient");
+	ADD_SUBGROUP("Reflections", "dynamic_gi_");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "dynamic_gi_reflection_roughness_threshold", PROPERTY_HINT_RANGE, "0.05,0.8,0.01"), "set_dynamic_gi_reflection_roughness_threshold", "get_dynamic_gi_reflection_roughness_threshold");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "dynamic_gi_filter_reflection"), "set_dynamic_gi_filter_reflections", "is_dynamic_gi_filtering_reflections");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "dynamic_gi_reflection_filter_strength", PROPERTY_HINT_RANGE, "0,2,0.01"), "set_dynamic_gi_reflection_filter_strength", "get_dynamic_gi_reflection_filter_strength");
+
+	ADD_SUBGROUP("Filter", "dynamic_gi_");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "dynamic_gi_filter_probes"), "set_dynamic_gi_filter_probes", "is_dynamic_gi_filtering_probes");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "dynamic_gi_probe_filter_strength", PROPERTY_HINT_RANGE, "0,2,0.01"), "set_dynamic_gi_probe_filter_strength", "get_dynamic_gi_probe_filter_strength");
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "dynamic_gi_filter_ambient"), "set_dynamic_gi_filter_ambient", "is_dynamic_gi_filtering_ambient");
 
 	ADD_SUBGROUP("Bias", "dynamic_gi_");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "dynamic_gi_normal_bias", PROPERTY_HINT_RANGE, "0,4,0.01"), "set_dynamic_gi_normal_bias", "get_dynamic_gi_normal_bias");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "dynamic_gi_normal_weight", PROPERTY_HINT_RANGE, "0,4,0.01"), "set_dynamic_gi_normal_weight", "get_dynamic_gi_normal_weight");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "dynamic_gi_reflection_bias", PROPERTY_HINT_RANGE, "0,4,0.01"), "set_dynamic_gi_reflection_bias", "get_dynamic_gi_reflection_bias");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "dynamic_gi_probe_bias", PROPERTY_HINT_RANGE, "0,4,0.01"), "set_dynamic_gi_probe_bias", "get_dynamic_gi_probe_bias");
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "dynamic_gi_occlusion_bias", PROPERTY_HINT_RANGE, "0,1,0.001"), "set_dynamic_gi_occlusion_bias", "get_dynamic_gi_occlusion_bias");
+
+	ADD_SUBGROUP("Performance", "dynamic_gi_");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "dynamic_gi_frames_to_converge", PROPERTY_HINT_ENUM, "Project Default,6 Frames,12 Frames,18 Frames,24 Frames,32 Frames"), "set_dynamic_gi_frames_to_converge", "get_dynamic_gi_frames_to_converge");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "dynamic_gi_frames_to_update_light", PROPERTY_HINT_ENUM, "Project Default,1 Frame,2 Frames,4 Frames,8 Frames,16 Frames"), "set_dynamic_gi_frames_to_update_light", "get_dynamic_gi_frames_to_update_light");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "dynamic_gi_inactive_probe_frames", PROPERTY_HINT_ENUM, "Project Default,1 Frame,2 Frames,4 Frames,8 Frames"), "set_dynamic_gi_inactive_probe_frames", "get_dynamic_gi_inactive_probe_frames");
 
 	// Glow
 
@@ -1767,6 +1947,29 @@ void Environment::_bind_methods() {
 	BIND_ENUM_CONSTANT(DYNAMIC_GI_CASCADE_FORMAT_16x16x16_75_PERCENT_HEIGHT);
 	BIND_ENUM_CONSTANT(DYNAMIC_GI_CASCADE_FORMAT_16x16x16_50_PERCENT_HEIGHT);
 	BIND_ENUM_CONSTANT(DYNAMIC_GI_CASCADE_FORMAT_MAX);
+
+	BIND_ENUM_CONSTANT(DYNAMIC_GI_CONVERGE_PROJECT_DEFAULT);
+	BIND_ENUM_CONSTANT(DYNAMIC_GI_CONVERGE_IN_6_FRAMES);
+	BIND_ENUM_CONSTANT(DYNAMIC_GI_CONVERGE_IN_12_FRAMES);
+	BIND_ENUM_CONSTANT(DYNAMIC_GI_CONVERGE_IN_18_FRAMES);
+	BIND_ENUM_CONSTANT(DYNAMIC_GI_CONVERGE_IN_24_FRAMES);
+	BIND_ENUM_CONSTANT(DYNAMIC_GI_CONVERGE_IN_32_FRAMES);
+	BIND_ENUM_CONSTANT(DYNAMIC_GI_CONVERGE_MAX);
+
+	BIND_ENUM_CONSTANT(DYNAMIC_GI_UPDATE_LIGHT_PROJECT_DEFAULT);
+	BIND_ENUM_CONSTANT(DYNAMIC_GI_UPDATE_LIGHT_IN_1_FRAME);
+	BIND_ENUM_CONSTANT(DYNAMIC_GI_UPDATE_LIGHT_IN_2_FRAMES);
+	BIND_ENUM_CONSTANT(DYNAMIC_GI_UPDATE_LIGHT_IN_4_FRAMES);
+	BIND_ENUM_CONSTANT(DYNAMIC_GI_UPDATE_LIGHT_IN_8_FRAMES);
+	BIND_ENUM_CONSTANT(DYNAMIC_GI_UPDATE_LIGHT_IN_16_FRAMES);
+	BIND_ENUM_CONSTANT(DYNAMIC_GI_UPDATE_LIGHT_MAX);
+
+	BIND_ENUM_CONSTANT(DYNAMIC_GI_INACTIVE_PROBE_PROJECT_DEFAULT);
+	BIND_ENUM_CONSTANT(DYNAMIC_GI_INACTIVE_PROBE_1_FRAME);
+	BIND_ENUM_CONSTANT(DYNAMIC_GI_INACTIVE_PROBE_2_FRAMES);
+	BIND_ENUM_CONSTANT(DYNAMIC_GI_INACTIVE_PROBE_4_FRAMES);
+	BIND_ENUM_CONSTANT(DYNAMIC_GI_INACTIVE_PROBE_8_FRAMES);
+	BIND_ENUM_CONSTANT(DYNAMIC_GI_INACTIVE_PROBE_MAX);
 }
 
 Environment::Environment() {

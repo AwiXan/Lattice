@@ -311,12 +311,17 @@ layout(set = 0, binding = 14, std140) uniform HDDAGI {
 	float reflection_bias;
 
 	ivec3 probe_axis_size;
-	float esm_strength;
+	float specular_energy;
 
 	float last_cascade_fade; // In probes, from the edge of the last cascade.
-	uint pad3_0;
-	uint pad3_1;
-	uint pad3_2;
+	float reflection_roughness_threshold;
+	float occlusion_bias;
+	float saturation;
+
+	float normal_weight;
+	float pad4_0;
+	float pad4_1;
+	float pad4_2;
 
 	HDDAGIProbeCascadeData cascades[HDDAGI_MAX_CASCADES];
 }

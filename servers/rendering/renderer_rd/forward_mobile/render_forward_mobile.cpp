@@ -2739,7 +2739,7 @@ void RenderForwardMobile::_render_list_template(RenderingDevice::DrawListID p_dr
 			}
 		}
 
-		if (pipeline_valid) {
+		if (pipeline_valid && vertex_array_rd.is_valid()) {
 			if (!emulate_point_size) {
 				index_array_rd = mesh_storage->mesh_surface_get_index_array(mesh_surface, element_info.lod_index);
 			} else {

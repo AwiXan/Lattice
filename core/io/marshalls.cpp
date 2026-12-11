@@ -79,6 +79,9 @@ ObjectID EncodedObjectAsID::get_object_id() const {
 #define HEADER_DATA_FIELD_TYPED_DICTIONARY_VALUE_MASK (0b11 << 18)
 #define HEADER_DATA_FIELD_TYPED_DICTIONARY_VALUE_SHIFT 18
 
+// For `Variant::ARRAY` and `Variant::DICTIONARY` with nested container element types.
+#define HEADER_DATA_FLAG_TYPED_CONTAINER_NESTED (1 << 20)
+
 enum ContainerTypeKind {
 	CONTAINER_TYPE_KIND_NONE = 0b00,
 	CONTAINER_TYPE_KIND_BUILTIN = 0b01,
@@ -124,7 +127,7 @@ static Error _decode_string(const uint8_t *&buf, int &len, int *r_len, String &r
 	return OK;
 }
 
-static Error _decode_container_type(const uint8_t *&buf, int &len, int *r_len, bool p_allow_objects, ContainerTypeKind p_type_kind, ContainerType &r_type) {
+static Error _decode_container_type(const uint8_t *&buf, int &len, int *r_len, bool p_allow_objects, ContainerTypeKind p_type_kind, ContainerType &r_type, bool p_nested_enabled = false, int p_depth = 0) {
 	switch (p_type_kind) {
 		case CONTAINER_TYPE_KIND_NONE: {
 			return OK;
@@ -144,7 +147,6 @@ static Error _decode_container_type(const uint8_t *&buf, int &len, int *r_len, b
 			if (!p_allow_objects && r_type.builtin_type == Variant::OBJECT) {
 				r_type.class_name = EncodedObjectAsID::get_class_static();
 			}
-			return OK;
 		} break;
 		case CONTAINER_TYPE_KIND_CLASS_NAME: {
 			String str;
@@ -179,8 +181,43 @@ static Error _decode_container_type(const uint8_t *&buf, int &len, int *r_len, b
 			}
 			return OK;
 		} break;
+		default: {
+			ERR_FAIL_V_MSG(ERR_INVALID_DATA, "Invalid container type kind."); // Future proofing.
+		} break;
 	}
-	ERR_FAIL_V_MSG(ERR_INVALID_DATA, "Invalid container type kind."); // Future proofing.
+
+	if (p_nested_enabled && (r_type.builtin_type == Variant::ARRAY || r_type.builtin_type == Variant::DICTIONARY)) {
+		ERR_FAIL_COND_V(p_depth >= MAX_CONTAINER_NESTING_DEPTH, ERR_INVALID_DATA);
+		ERR_FAIL_COND_V(len < 4, ERR_INVALID_DATA);
+
+		uint32_t nested_count = decode_uint32(buf);
+		buf += 4;
+		len -= 4;
+		if (r_len) {
+			(*r_len) += 4;
+		}
+		ERR_FAIL_COND_V(nested_count > 2, ERR_INVALID_DATA);
+
+		for (uint32_t i = 0; i < nested_count; i++) {
+			ERR_FAIL_COND_V(len < 4, ERR_INVALID_DATA);
+			uint32_t child_kind_raw = decode_uint32(buf);
+			buf += 4;
+			len -= 4;
+			if (r_len) {
+				(*r_len) += 4;
+			}
+			ERR_FAIL_COND_V(child_kind_raw > CONTAINER_TYPE_KIND_SCRIPT, ERR_INVALID_DATA);
+
+			ContainerType child_type;
+			Error err = _decode_container_type(buf, len, r_len, p_allow_objects, (ContainerTypeKind)child_kind_raw, child_type, true, p_depth + 1);
+			if (err) {
+				return err;
+			}
+			r_type.nested_types.push_back(child_type);
+		}
+	}
+
+	return OK;
 }
 
 Error decode_variant(Variant &r_variant, const uint8_t *p_buffer, int p_len, int *r_len, bool p_allow_objects, int p_depth) {
@@ -805,11 +842,12 @@ Error decode_variant(Variant &r_variant, const uint8_t *p_buffer, int p_len, int
 			r_variant = Signal(id, StringName(name));
 		} break;
 		case Variant::DICTIONARY: {
+			bool nested_enabled = (header & HEADER_DATA_FLAG_TYPED_CONTAINER_NESTED) != 0;
 			ContainerType key_type;
 
 			{
 				ContainerTypeKind key_type_kind = GET_CONTAINER_TYPE_KIND(header, TYPED_DICTIONARY_KEY);
-				Error err = _decode_container_type(buf, len, r_len, p_allow_objects, key_type_kind, key_type);
+				Error err = _decode_container_type(buf, len, r_len, p_allow_objects, key_type_kind, key_type, nested_enabled);
 				if (err) {
 					return err;
 				}
@@ -819,7 +857,7 @@ Error decode_variant(Variant &r_variant, const uint8_t *p_buffer, int p_len, int
 
 			{
 				ContainerTypeKind value_type_kind = GET_CONTAINER_TYPE_KIND(header, TYPED_DICTIONARY_VALUE);
-				Error err = _decode_container_type(buf, len, r_len, p_allow_objects, value_type_kind, value_type);
+				Error err = _decode_container_type(buf, len, r_len, p_allow_objects, value_type_kind, value_type, nested_enabled);
 				if (err) {
 					return err;
 				}
@@ -872,11 +910,12 @@ Error decode_variant(Variant &r_variant, const uint8_t *p_buffer, int p_len, int
 
 		} break;
 		case Variant::ARRAY: {
+			bool nested_enabled = (header & HEADER_DATA_FLAG_TYPED_CONTAINER_NESTED) != 0;
 			ContainerType type;
 
 			{
 				ContainerTypeKind type_kind = GET_CONTAINER_TYPE_KIND(header, TYPED_ARRAY);
-				Error err = _decode_container_type(buf, len, r_len, p_allow_objects, type_kind, type);
+				Error err = _decode_container_type(buf, len, r_len, p_allow_objects, type_kind, type, nested_enabled);
 				if (err) {
 					return err;
 				}
@@ -1322,20 +1361,24 @@ static void _encode_string(const String &p_string, uint8_t *&buf, int &r_len) {
 	}
 }
 
-static void _encode_container_type_header(const ContainerType &p_type, uint32_t &header, uint32_t p_shift, bool p_full_objects) {
-	if (p_type.builtin_type != Variant::NIL) {
-		if (p_type.script.is_valid()) {
-			header |= (p_full_objects ? CONTAINER_TYPE_KIND_SCRIPT : CONTAINER_TYPE_KIND_CLASS_NAME) << p_shift;
-		} else if (p_type.class_name != StringName()) {
-			header |= CONTAINER_TYPE_KIND_CLASS_NAME << p_shift;
-		} else {
-			// No need to check `p_full_objects` since `class_name` should be non-empty for `builtin_type == Variant::OBJECT`.
-			header |= CONTAINER_TYPE_KIND_BUILTIN << p_shift;
-		}
+static ContainerTypeKind _get_container_type_kind(const ContainerType &p_type, bool p_full_objects) {
+	if (p_type.builtin_type == Variant::NIL) {
+		return CONTAINER_TYPE_KIND_NONE;
 	}
+	if (p_type.script.is_valid()) {
+		return p_full_objects ? CONTAINER_TYPE_KIND_SCRIPT : CONTAINER_TYPE_KIND_CLASS_NAME;
+	}
+	if (p_type.class_name != StringName()) {
+		return CONTAINER_TYPE_KIND_CLASS_NAME;
+	}
+	return CONTAINER_TYPE_KIND_BUILTIN;
 }
 
-static Error _encode_container_type(const ContainerType &p_type, uint8_t *&buf, int &r_len, bool p_full_objects) {
+static void _encode_container_type_header(const ContainerType &p_type, uint32_t &header, uint32_t p_shift, bool p_full_objects) {
+	header |= uint32_t(_get_container_type_kind(p_type, p_full_objects)) << p_shift;
+}
+
+static Error _encode_container_type(const ContainerType &p_type, uint8_t *&buf, int &r_len, bool p_full_objects, bool p_nested_enabled = false, int p_depth = 0) {
 	if (p_type.builtin_type != Variant::NIL) {
 		if (p_type.script.is_valid()) {
 			if (p_full_objects) {
@@ -1356,6 +1399,30 @@ static Error _encode_container_type(const ContainerType &p_type, uint8_t *&buf, 
 			r_len += 4;
 		}
 	}
+
+	if (p_nested_enabled && (p_type.builtin_type == Variant::ARRAY || p_type.builtin_type == Variant::DICTIONARY)) {
+		ERR_FAIL_COND_V_MSG(p_depth >= MAX_CONTAINER_NESTING_DEPTH, ERR_INVALID_DATA, "Nested container type depth exceeds maximum.");
+		uint32_t nested_count = p_type.nested_types.size();
+		if (buf) {
+			encode_uint32(nested_count, buf);
+			buf += 4;
+		}
+		r_len += 4;
+
+		for (const ContainerType &child : p_type.nested_types) {
+			uint32_t child_kind = uint32_t(_get_container_type_kind(child, p_full_objects));
+			if (buf) {
+				encode_uint32(child_kind, buf);
+				buf += 4;
+			}
+			r_len += 4;
+			Error err = _encode_container_type(child, buf, r_len, p_full_objects, true, p_depth + 1);
+			if (err) {
+				return err;
+			}
+		}
+	}
+
 	return OK;
 }
 
@@ -1399,12 +1466,21 @@ Error encode_variant(const Variant &p_variant, uint8_t *r_buffer, int &r_len, bo
 		} break;
 		case Variant::DICTIONARY: {
 			const Dictionary dict = p_variant;
-			_encode_container_type_header(dict.get_key_type(), header, HEADER_DATA_FIELD_TYPED_DICTIONARY_KEY_SHIFT, p_full_objects);
-			_encode_container_type_header(dict.get_value_type(), header, HEADER_DATA_FIELD_TYPED_DICTIONARY_VALUE_SHIFT, p_full_objects);
+			const ContainerType key_type = dict.get_key_type();
+			const ContainerType value_type = dict.get_value_type();
+			_encode_container_type_header(key_type, header, HEADER_DATA_FIELD_TYPED_DICTIONARY_KEY_SHIFT, p_full_objects);
+			_encode_container_type_header(value_type, header, HEADER_DATA_FIELD_TYPED_DICTIONARY_VALUE_SHIFT, p_full_objects);
+			if (key_type.is_nested() || value_type.is_nested()) {
+				header |= HEADER_DATA_FLAG_TYPED_CONTAINER_NESTED;
+			}
 		} break;
 		case Variant::ARRAY: {
 			const Array array = p_variant;
-			_encode_container_type_header(array.get_element_type(), header, HEADER_DATA_FIELD_TYPED_ARRAY_SHIFT, p_full_objects);
+			const ContainerType element_type = array.get_element_type();
+			_encode_container_type_header(element_type, header, HEADER_DATA_FIELD_TYPED_ARRAY_SHIFT, p_full_objects);
+			if (element_type.is_nested()) {
+				header |= HEADER_DATA_FLAG_TYPED_CONTAINER_NESTED;
+			}
 		} break;
 #ifdef REAL_T_IS_DOUBLE
 		case Variant::VECTOR2:
@@ -1831,16 +1907,19 @@ Error encode_variant(const Variant &p_variant, uint8_t *r_buffer, int &r_len, bo
 		} break;
 		case Variant::DICTIONARY: {
 			const Dictionary dict = p_variant;
+			const ContainerType key_type = dict.get_key_type();
+			const ContainerType value_type = dict.get_value_type();
+			const bool nested_enabled = key_type.is_nested() || value_type.is_nested();
 
 			{
-				Error err = _encode_container_type(dict.get_key_type(), buf, r_len, p_full_objects);
+				Error err = _encode_container_type(key_type, buf, r_len, p_full_objects, nested_enabled);
 				if (err) {
 					return err;
 				}
 			}
 
 			{
-				Error err = _encode_container_type(dict.get_value_type(), buf, r_len, p_full_objects);
+				Error err = _encode_container_type(value_type, buf, r_len, p_full_objects, nested_enabled);
 				if (err) {
 					return err;
 				}
@@ -1873,9 +1952,10 @@ Error encode_variant(const Variant &p_variant, uint8_t *r_buffer, int &r_len, bo
 		} break;
 		case Variant::ARRAY: {
 			const Array array = p_variant;
+			const ContainerType element_type = array.get_element_type();
 
 			{
-				Error err = _encode_container_type(array.get_element_type(), buf, r_len, p_full_objects);
+				Error err = _encode_container_type(element_type, buf, r_len, p_full_objects, element_type.is_nested());
 				if (err) {
 					return err;
 				}

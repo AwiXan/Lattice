@@ -35,6 +35,7 @@
 #include "core/io/missing_resource.h"
 #include "core/object/class_db.h"
 #include "core/object/script_language.h"
+#include "core/variant/container_type_validate.h"
 #include "scene/property_utils.h"
 
 void ResourceLoaderText::_printerr() {
@@ -696,7 +697,7 @@ Error ResourceLoaderText::load() {
 						if (is_get_valid && get_value.get_type() == Variant::ARRAY) {
 							Array get_array = get_value;
 							if (!set_array.is_same_typed(get_array)) {
-								value = Array(set_array, get_array.get_typed_builtin(), get_array.get_typed_class_name(), get_array.get_typed_script());
+								value = Array(set_array, get_array.get_element_type());
 							}
 						}
 					}
@@ -708,8 +709,7 @@ Error ResourceLoaderText::load() {
 						if (is_get_valid && get_value.get_type() == Variant::DICTIONARY) {
 							Dictionary get_dict = get_value;
 							if (!set_dict.is_same_typed(get_dict)) {
-								value = Dictionary(set_dict, get_dict.get_typed_key_builtin(), get_dict.get_typed_key_class_name(), get_dict.get_typed_key_script(),
-										get_dict.get_typed_value_builtin(), get_dict.get_typed_value_class_name(), get_dict.get_typed_value_script());
+								value = Dictionary(set_dict, get_dict.get_key_type(), get_dict.get_value_type());
 							}
 						}
 					}
@@ -837,7 +837,7 @@ Error ResourceLoaderText::load() {
 					if (is_get_valid && get_value.get_type() == Variant::ARRAY) {
 						Array get_array = get_value;
 						if (!set_array.is_same_typed(get_array)) {
-							value = Array(set_array, get_array.get_typed_builtin(), get_array.get_typed_class_name(), get_array.get_typed_script());
+							value = Array(set_array, get_array.get_element_type());
 						}
 					}
 				}
@@ -849,8 +849,7 @@ Error ResourceLoaderText::load() {
 					if (is_get_valid && get_value.get_type() == Variant::DICTIONARY) {
 						Dictionary get_dict = get_value;
 						if (!set_dict.is_same_typed(get_dict)) {
-							value = Dictionary(set_dict, get_dict.get_typed_key_builtin(), get_dict.get_typed_key_class_name(), get_dict.get_typed_key_script(),
-									get_dict.get_typed_value_builtin(), get_dict.get_typed_value_class_name(), get_dict.get_typed_value_script());
+							value = Dictionary(set_dict, get_dict.get_key_type(), get_dict.get_value_type());
 						}
 					}
 				}
@@ -1739,7 +1738,18 @@ void ResourceFormatSaverTextInstance::_find_resources(const Variant &p_variant, 
 		} break;
 		case Variant::ARRAY: {
 			Array varray = p_variant;
-			_find_resources(varray.get_typed_script());
+			LocalVector<ContainerType> type_stack;
+			type_stack.push_back(varray.get_element_type());
+			while (!type_stack.is_empty()) {
+				ContainerType t = type_stack[type_stack.size() - 1];
+				type_stack.resize(type_stack.size() - 1);
+				if (t.script.is_valid()) {
+					_find_resources(t.script);
+				}
+				for (const ContainerType &nested : t.nested_types) {
+					type_stack.push_back(nested);
+				}
+			}
 			for (const Variant &var : varray) {
 				_find_resources(var);
 			}
@@ -1747,8 +1757,19 @@ void ResourceFormatSaverTextInstance::_find_resources(const Variant &p_variant, 
 		} break;
 		case Variant::DICTIONARY: {
 			Dictionary d = p_variant;
-			_find_resources(d.get_typed_key_script());
-			_find_resources(d.get_typed_value_script());
+			LocalVector<ContainerType> type_stack;
+			type_stack.push_back(d.get_key_type());
+			type_stack.push_back(d.get_value_type());
+			while (!type_stack.is_empty()) {
+				ContainerType t = type_stack[type_stack.size() - 1];
+				type_stack.resize(type_stack.size() - 1);
+				if (t.script.is_valid()) {
+					_find_resources(t.script);
+				}
+				for (const ContainerType &nested : t.nested_types) {
+					type_stack.push_back(nested);
+				}
+			}
 			for (const KeyValue<Variant, Variant> &kv : d) {
 				// Of course keys should also be cached, after all we can't prevent users from using resources as keys, right?
 				// See also ResourceFormatSaverBinaryInstance::_find_resources (when p_variant is of type Variant::DICTIONARY)

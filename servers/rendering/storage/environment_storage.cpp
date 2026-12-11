@@ -940,7 +940,7 @@ float RendererEnvironmentStorage::environment_get_hddagi_probe_bias(RID p_env) c
 
 float RendererEnvironmentStorage::environment_get_hddagi_occlusion_bias(RID p_env) const {
 	Environment *env = environment_owner.get_or_null(p_env);
-	ERR_FAIL_NULL_V(env, 1.1);
+	ERR_FAIL_NULL_V(env, 0.1);
 	return env->hddagi_occlusion_bias;
 }
 
@@ -948,6 +948,107 @@ RSE::EnvironmentHDDAGICascadeFormat RendererEnvironmentStorage::environment_get_
 	Environment *env = environment_owner.get_or_null(p_env);
 	ERR_FAIL_NULL_V(env, RSE::ENV_HDDAGI_CASCADE_FORMAT_16x8x16);
 	return env->hddagi_cascade_format;
+}
+
+void RendererEnvironmentStorage::environment_set_hddagi_lighting(RID p_env, float p_diffuse_energy, float p_specular_energy, float p_sky_energy, float p_saturation, float p_bounce_saturation, float p_normal_weight, float p_last_cascade_fade) {
+	Environment *env = environment_owner.get_or_null(p_env);
+	ERR_FAIL_NULL(env);
+	env->hddagi_diffuse_energy = p_diffuse_energy;
+	env->hddagi_specular_energy = p_specular_energy;
+	env->hddagi_sky_energy = p_sky_energy;
+	env->hddagi_saturation = p_saturation;
+	env->hddagi_bounce_saturation = p_bounce_saturation;
+	env->hddagi_normal_weight = p_normal_weight;
+	env->hddagi_last_cascade_fade = p_last_cascade_fade;
+}
+
+void RendererEnvironmentStorage::environment_set_hddagi_filtering_and_quality(RID p_env, float p_probe_filter_strength, float p_reflection_roughness_threshold, float p_reflection_filter_strength, int p_frames_to_converge, int p_frames_to_update_light, int p_inactive_probe_frames) {
+	Environment *env = environment_owner.get_or_null(p_env);
+	ERR_FAIL_NULL(env);
+	env->hddagi_probe_filter_strength = p_probe_filter_strength;
+	env->hddagi_reflection_roughness_threshold = p_reflection_roughness_threshold;
+	env->hddagi_reflection_filter_strength = p_reflection_filter_strength;
+	env->hddagi_frames_to_converge = p_frames_to_converge;
+	env->hddagi_frames_to_update_light = p_frames_to_update_light;
+	env->hddagi_inactive_probe_frames = p_inactive_probe_frames;
+}
+
+float RendererEnvironmentStorage::environment_get_hddagi_diffuse_energy(RID p_env) const {
+	Environment *env = environment_owner.get_or_null(p_env);
+	ERR_FAIL_NULL_V(env, 1.0);
+	return env->hddagi_diffuse_energy;
+}
+
+float RendererEnvironmentStorage::environment_get_hddagi_specular_energy(RID p_env) const {
+	Environment *env = environment_owner.get_or_null(p_env);
+	ERR_FAIL_NULL_V(env, 1.0);
+	return env->hddagi_specular_energy;
+}
+
+float RendererEnvironmentStorage::environment_get_hddagi_sky_energy(RID p_env) const {
+	Environment *env = environment_owner.get_or_null(p_env);
+	ERR_FAIL_NULL_V(env, 1.0);
+	return env->hddagi_sky_energy;
+}
+
+float RendererEnvironmentStorage::environment_get_hddagi_saturation(RID p_env) const {
+	Environment *env = environment_owner.get_or_null(p_env);
+	ERR_FAIL_NULL_V(env, 1.0);
+	return env->hddagi_saturation;
+}
+
+float RendererEnvironmentStorage::environment_get_hddagi_bounce_saturation(RID p_env) const {
+	Environment *env = environment_owner.get_or_null(p_env);
+	ERR_FAIL_NULL_V(env, 1.0);
+	return env->hddagi_bounce_saturation;
+}
+
+float RendererEnvironmentStorage::environment_get_hddagi_normal_weight(RID p_env) const {
+	Environment *env = environment_owner.get_or_null(p_env);
+	ERR_FAIL_NULL_V(env, 1.0);
+	return env->hddagi_normal_weight;
+}
+
+float RendererEnvironmentStorage::environment_get_hddagi_last_cascade_fade(RID p_env) const {
+	Environment *env = environment_owner.get_or_null(p_env);
+	ERR_FAIL_NULL_V(env, 0.25);
+	return env->hddagi_last_cascade_fade;
+}
+
+float RendererEnvironmentStorage::environment_get_hddagi_probe_filter_strength(RID p_env) const {
+	Environment *env = environment_owner.get_or_null(p_env);
+	ERR_FAIL_NULL_V(env, 0.7);
+	return env->hddagi_probe_filter_strength;
+}
+
+float RendererEnvironmentStorage::environment_get_hddagi_reflection_roughness_threshold(RID p_env) const {
+	Environment *env = environment_owner.get_or_null(p_env);
+	ERR_FAIL_NULL_V(env, 0.35);
+	return env->hddagi_reflection_roughness_threshold;
+}
+
+float RendererEnvironmentStorage::environment_get_hddagi_reflection_filter_strength(RID p_env) const {
+	Environment *env = environment_owner.get_or_null(p_env);
+	ERR_FAIL_NULL_V(env, 1.0);
+	return env->hddagi_reflection_filter_strength;
+}
+
+int RendererEnvironmentStorage::environment_get_hddagi_frames_to_converge_override(RID p_env) const {
+	Environment *env = environment_owner.get_or_null(p_env);
+	ERR_FAIL_NULL_V(env, -1);
+	return env->hddagi_frames_to_converge;
+}
+
+int RendererEnvironmentStorage::environment_get_hddagi_frames_to_update_light_override(RID p_env) const {
+	Environment *env = environment_owner.get_or_null(p_env);
+	ERR_FAIL_NULL_V(env, -1);
+	return env->hddagi_frames_to_update_light;
+}
+
+int RendererEnvironmentStorage::environment_get_hddagi_inactive_probe_frames_override(RID p_env) const {
+	Environment *env = environment_owner.get_or_null(p_env);
+	ERR_FAIL_NULL_V(env, -1);
+	return env->hddagi_inactive_probe_frames;
 }
 
 void RendererEnvironmentStorage::environment_set_dynamic_gi_mode(RID p_env, RSE::EnvironmentDynamicGIMode p_mode) {

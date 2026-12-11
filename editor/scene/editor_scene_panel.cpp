@@ -132,6 +132,10 @@ void EditorScenePanel::_local_node_selected() {
 	// What the Scene dock does with a pick. Without it the node was selected -
 	// the views outlined it - but nobody told the inspector.
 	EditorNode *editor = EditorNode::get_singleton();
+	Node *scene = local_tree->get_scene_node();
+	if (scene && editor->get_editor_selection()->get_selection_for(scene).size() > 1) {
+		return;
+	}
 	if (editor->get_editor_selection_history()->get_current() != node->get_instance_id()) {
 		editor->push_node_item(node);
 	}

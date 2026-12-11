@@ -630,7 +630,7 @@ void RenderForwardClustered::_render_list_template(RenderingDevice::DrawListID p
 			}
 		}
 
-		if (pipeline_valid) {
+		if (pipeline_valid && vertex_array_rd.is_valid()) {
 			if (!emulate_point_size) {
 				if (mesh_surface == prev_index_lookup_surface && element_info.lod_index == prev_index_lookup_lod) {
 					index_array_rd = prev_index_lookup_array;
@@ -5043,7 +5043,9 @@ void RenderForwardClustered::hddagi_update(const Ref<RenderSceneBuffers> &p_rend
 	scene_shader.enable_advanced_shader_group();
 
 	static const uint32_t history_frames_to_converge[RSE::ENV_HDDAGI_CONVERGE_MAX] = { 6, 12, 18, 24, 32 };
-	uint32_t requested_history_size = history_frames_to_converge[gi.hddagi_frames_to_converge];
+	int env_converge = environment_get_hddagi_frames_to_converge_override(p_environment);
+	RSE::EnvironmentHDDAGIFramesToConverge effective_converge = (env_converge >= 0 && env_converge < RSE::ENV_HDDAGI_CONVERGE_MAX) ? RSE::EnvironmentHDDAGIFramesToConverge(env_converge) : gi.hddagi_frames_to_converge;
+	uint32_t requested_history_size = history_frames_to_converge[effective_converge];
 
 	if (hddagi.is_valid() && (hddagi->num_cascades != environment_get_hddagi_cascades(p_environment) || hddagi->min_cell_size != environment_get_hddagi_min_cell_size(p_environment) || hddagi->cascade_format != environment_get_hddagi_cascade_format(p_environment) || hddagi->frames_to_converge != requested_history_size)) {
 		//configuration changed, erase

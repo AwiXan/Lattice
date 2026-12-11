@@ -407,6 +407,9 @@ void EditorNode::_update_unsaved_cache() {
 	if (unsaved_cache != is_unsaved) {
 		unsaved_cache = is_unsaved;
 		_update_title();
+		if (scene_tabs && !changing_scene) {
+			scene_tabs->update_scene_tabs();
+		}
 	}
 }
 
@@ -947,6 +950,8 @@ void EditorNode::_notification(int p_what) {
 		case NOTIFICATION_PROCESS: {
 			ResourceImporterTexture::get_singleton()->update_imports();
 			ResourceImporterStreamedTexture::get_singleton()->update_imports();
+
+			editor_selection->update();
 
 			if (requested_first_scan) {
 				requested_first_scan = false;
@@ -3311,13 +3316,13 @@ void EditorNode::_edit_current(bool p_skip_foreign, bool p_skip_inspector_update
 
 		Vector<Node *> multi_nodes;
 		if (current_obj->is_class("MultiNodeEdit")) {
-			Node *scene = get_edited_scene();
+			MultiNodeEdit *multi_node_edit = Object::cast_to<MultiNodeEdit>(current_obj);
+			Node *scene = multi_node_edit->get_scene_root();
 			if (scene) {
-				MultiNodeEdit *multi_node_edit = Object::cast_to<MultiNodeEdit>(current_obj);
 				int node_count = multi_node_edit->get_node_count();
 				if (node_count > 0) {
 					for (int node_index = 0; node_index < node_count; ++node_index) {
-						Node *node = scene->get_node(multi_node_edit->get_node(node_index));
+						Node *node = scene->get_node_or_null(multi_node_edit->get_node(node_index));
 						if (node) {
 							multi_nodes.push_back(node);
 						}
@@ -3747,6 +3752,20 @@ void EditorNode::_menu_option_confirm(int p_option, bool p_confirmed) {
 			String path = editor_data.get_scene_path(scene_tabs->get_option_tab());
 			if (!path.is_empty()) {
 				FileSystemDock::get_singleton()->navigate_to_path(path);
+			}
+		} break;
+
+		case EditorSceneTabs::SCENE_NEW_INHERITED: {
+			String path = editor_data.get_scene_path(scene_tabs->get_option_tab());
+			if (!path.is_empty() && ResourceLoader::exists(path)) {
+				open_scene(path, false, true);
+			}
+		} break;
+
+		case EditorSceneTabs::SCENE_COPY_PATH: {
+			String path = editor_data.get_scene_path(scene_tabs->get_option_tab());
+			if (!path.is_empty()) {
+				DisplayServer::get_singleton()->clipboard_set(path);
 			}
 		} break;
 
@@ -4901,6 +4920,10 @@ void EditorNode::_set_current_scene_nocheck(int p_idx, bool p_ignore_state) {
 
 	changing_scene = false;
 
+	if (scene_tabs) {
+		scene_tabs->update_scene_tabs();
+	}
+
 	// The pane being worked in follows the tab bar, so that picking a scene up
 	// there shows it where the user is looking.
 	if (editor_main_screen) {
@@ -4992,7 +5015,10 @@ int EditorNode::new_scene() {
 	return idx;
 }
 
-Error EditorNode::load_scene(const String &p_scene, bool p_ignore_broken_deps, bool p_set_inherited, bool p_force_open_imported, bool p_update_tabs) {
+Error EditorNode::load_scene(const String &p_scene, bool p_ignore_broken_deps, bool p_set_inherited, bool p_force_open_imported, bool p_update_tabs, int *r_loaded_idx) {
+	if (r_loaded_idx) {
+		*r_loaded_idx = -1;
+	}
 	const String lpath = ProjectSettings::get_singleton()->localize_path(ResourceUID::ensure_path(p_scene));
 	_update_prev_closed_scenes(lpath, false);
 
@@ -5000,6 +5026,9 @@ Error EditorNode::load_scene(const String &p_scene, bool p_ignore_broken_deps, b
 		for (int i = 0; i < editor_data.get_edited_scene_count(); i++) {
 			if (editor_data.get_scene_path(i) == lpath) {
 				// Already loaded, do nothing.
+				if (r_loaded_idx) {
+					*r_loaded_idx = i;
+				}
 				return OK;
 			}
 		}
@@ -5099,6 +5128,9 @@ Error EditorNode::load_scene(const String &p_scene, bool p_ignore_broken_deps, b
 	if (p_update_tabs) {
 		scene_tabs->update_scene_tabs();
 	}
+	if (r_loaded_idx) {
+		*r_loaded_idx = idx;
+	}
 	return OK;
 }
 
@@ -5119,12 +5151,15 @@ Error EditorNode::open_scene(const String &p_scene, bool p_ignore_broken_deps, b
 		}
 	}
 
-	Error err = load_scene(p_scene, p_ignore_broken_deps, p_set_inherited, p_force_open_imported);
+	int current_scene_idx = -1;
+	Error err = load_scene(p_scene, p_ignore_broken_deps, p_set_inherited, p_force_open_imported, false, &current_scene_idx);
 	if (err != OK) {
 		return err;
 	}
+	if (current_scene_idx < 0) {
+		return OK; // Deferred by import dialog.
+	}
 
-	int current_scene_idx = editor_data.get_edited_scene_count() - 1;
 	Node *new_scene = editor_data.get_edited_scene_root(current_scene_idx);
 	ERR_FAIL_NULL_V(new_scene, ERR_BUG);
 
@@ -5147,7 +5182,9 @@ Error EditorNode::open_scene(const String &p_scene, bool p_ignore_broken_deps, b
 		EditorUndoRedoManager::get_singleton()->set_history_as_unsaved(editor_data.get_current_edited_scene_history_id());
 	}
 
+	_update_unsaved_cache();
 	_update_title();
+	scene_tabs->update_scene_tabs();
 	return OK;
 }
 

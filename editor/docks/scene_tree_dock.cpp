@@ -1173,6 +1173,7 @@ void SceneTreeDock::_tool_selected(int p_tool, bool p_confirm_override) {
 				break;
 			}
 			Ref<MultiNodeEdit> mne = memnew(MultiNodeEdit);
+			mne->set_edited_scene_root(root);
 			for (const KeyValue<ObjectID, Object *> &E : editor_selection->get_selection()) {
 				Node *node = ObjectDB::get_instance<Node>(E.key);
 				if (node) {
@@ -1268,16 +1269,35 @@ void SceneTreeDock::_tool_selected(int p_tool, bool p_confirm_override) {
 			}
 
 			Node *tocopy = selection.front()->get();
+			saving_instance_branch = false;
 
 			if (tocopy == scene) {
-				accept->set_text(TTR("Can't save the root node branch as an instantiated scene.\nTo create an editable copy of the current scene, duplicate it using the FileSystem dock context menu\nor create an inherited scene using Scene > New Inherited Scene... instead."));
-				accept->popup_centered();
+				if (!scene->get_scene_file_path().is_empty() && ResourceLoader::exists(scene->get_scene_file_path())) {
+					branch_variation_base_path = scene->get_scene_file_path();
+					branch_variation_dialog->set_text(TTR("The root node already represents this saved scene.\nCreate an inherited variation of this scene in a new tab?"));
+					branch_variation_dialog->set_ok_button_text(TTR("New Inherited Scene"));
+					branch_variation_standalone_btn->set_visible(false);
+					branch_variation_dialog->reset_size();
+					branch_variation_dialog->popup_centered();
+				} else {
+					accept->set_text(TTR("Can't save the root node branch as an instantiated scene.\nSave this scene first, or create an inherited scene using Scene > New Inherited Scene... instead."));
+					accept->popup_centered();
+				}
 				break;
 			}
 
 			if (tocopy != editor_data->get_edited_scene_root() && tocopy->is_instance()) {
-				accept->set_text(TTR("Can't save the branch of an already instantiated scene.\nTo create a variation of a scene, you can make an inherited scene based on the instantiated scene using Scene > New Inherited Scene... instead."));
-				accept->popup_centered();
+				const String inst_path = tocopy->get_scene_file_path();
+				if (!inst_path.is_empty() && ResourceLoader::exists(inst_path)) {
+					branch_variation_base_path = inst_path;
+					branch_variation_dialog->set_text(vformat(TTR("'%s' is already an instance of '%s'.\nYou can open a new inherited variation of this scene directly, or save a decoupled standalone copy as a new scene branch."), tocopy->get_name(), inst_path.get_file()));
+					branch_variation_dialog->set_ok_button_text(TTR("New Inherited Scene"));
+					branch_variation_standalone_btn->set_visible(true);
+					branch_variation_dialog->reset_size();
+					branch_variation_dialog->popup_centered();
+				} else {
+					_popup_new_scene_from_file_dialog(tocopy);
+				}
 				break;
 			}
 
@@ -1293,31 +1313,7 @@ void SceneTreeDock::_tool_selected(int p_tool, bool p_confirm_override) {
 				break;
 			}
 
-			new_scene_from_dialog->set_file_mode(EditorFileDialog::FILE_MODE_SAVE_FILE);
-			if (determine_path_automatically) {
-				new_scene_from_dialog->set_current_dir(editor_data->get_edited_scene_root()->get_scene_file_path().get_base_dir());
-			} else {
-				determine_path_automatically = true;
-			}
-
-			List<String> extensions;
-			Ref<PackedScene> sd = memnew(PackedScene);
-			ResourceSaver::get_recognized_extensions(sd, &extensions);
-			new_scene_from_dialog->clear_filters();
-			for (const String &extension : extensions) {
-				new_scene_from_dialog->add_filter("*." + extension, extension.to_upper());
-			}
-
-			String existing;
-			if (extensions.size()) {
-				String root_name(tocopy->get_name());
-				root_name = EditorNode::adjust_scene_name_casing(root_name);
-				existing = root_name + "." + extensions.front()->get().to_lower();
-			}
-			new_scene_from_dialog->set_current_path(existing);
-
-			new_scene_from_dialog->set_title(TTR("Save New Scene As..."));
-			new_scene_from_dialog->popup_file_dialog();
+			_popup_new_scene_from_file_dialog(tocopy);
 		} break;
 		case TOOL_COPY_NODE_PATH: {
 			const List<Node *> selection = editor_selection->get_top_selected_node_list();
@@ -1531,6 +1527,27 @@ void SceneTreeDock::_tool_selected(int p_tool, bool p_confirm_override) {
 					scene_tree->emit_signal(SNAME("open"), node->get_scene_inherited_state()->get_path());
 				}
 			}
+		} break;
+		case TOOL_SCENE_NEW_INHERITED: {
+			const List<Node *> selection = editor_selection->get_top_selected_node_list();
+			const List<Node *>::Element *e = selection.front();
+			Node *node = e ? e->get() : nullptr;
+			if (node) {
+				String base_path;
+				if (node != editor_data->get_edited_scene_root() && node->is_instance()) {
+					base_path = node->get_scene_file_path();
+				} else if (!node->get_scene_file_path().is_empty()) {
+					base_path = node->get_scene_file_path();
+				} else if (node->get_scene_inherited_state().is_valid()) {
+					base_path = node->get_scene_inherited_state()->get_path();
+				}
+				if (!base_path.is_empty() && ResourceLoader::exists(base_path)) {
+					EditorNode::get_singleton()->open_scene(base_path, false, true);
+				}
+			}
+		} break;
+		case TOOL_SCENE_NEW_INHERITED_PICKER: {
+			EditorNode::get_singleton()->new_inherited_scene();
 		} break;
 		case TOOL_TOGGLE_SCENE_UNIQUE_NAME: {
 			// Enabling/disabling based on the same node based on which the checkbox in the menu is checked/unchecked.
@@ -3145,6 +3162,7 @@ void SceneTreeDock::_selection_changed() {
 	int selection_size = editor_selection->get_selection().size();
 	if (selection_size > 1) {
 		//automatically turn on multi-edit
+		pending_click_select = nullptr;
 		_tool_selected(TOOL_MULTI_EDIT);
 	} else if (selection_size == 1) {
 		Node *node = ObjectDB::get_instance<Node>(editor_selection->get_selection().begin()->key);
@@ -3152,6 +3170,7 @@ void SceneTreeDock::_selection_changed() {
 			_handle_select(node);
 		}
 	} else if (selection_size == 0) {
+		pending_click_select = nullptr;
 		_push_item(nullptr);
 	}
 
@@ -3611,7 +3630,59 @@ void SceneTreeDock::set_selected(Node *p_node, bool p_emit_selected) {
 	scene_tree->set_selected(p_node, p_emit_selected);
 }
 
+void SceneTreeDock::_popup_new_scene_from_file_dialog(Node *p_tocopy) {
+	ERR_FAIL_NULL(p_tocopy);
+	new_scene_from_dialog->set_file_mode(EditorFileDialog::FILE_MODE_SAVE_FILE);
+	if (determine_path_automatically) {
+		new_scene_from_dialog->set_current_dir(editor_data->get_edited_scene_root()->get_scene_file_path().get_base_dir());
+	} else {
+		determine_path_automatically = true;
+	}
+
+	List<String> extensions;
+	Ref<PackedScene> sd = memnew(PackedScene);
+	ResourceSaver::get_recognized_extensions(sd, &extensions);
+	new_scene_from_dialog->clear_filters();
+	for (const String &extension : extensions) {
+		new_scene_from_dialog->add_filter("*." + extension, extension.to_upper());
+	}
+
+	String existing;
+	if (extensions.size()) {
+		String root_name(p_tocopy->get_name());
+		root_name = EditorNode::adjust_scene_name_casing(root_name);
+		existing = root_name + "." + extensions.front()->get().to_lower();
+	}
+	new_scene_from_dialog->set_current_path(existing);
+
+	new_scene_from_dialog->set_title(TTR("Save New Scene As..."));
+	new_scene_from_dialog->popup_file_dialog();
+}
+
+void SceneTreeDock::_branch_variation_confirmed() {
+	saving_instance_branch = false;
+	if (!branch_variation_base_path.is_empty() && ResourceLoader::exists(branch_variation_base_path)) {
+		EditorNode::get_singleton()->open_scene(branch_variation_base_path, false, true);
+	}
+}
+
+void SceneTreeDock::_branch_variation_custom_action(const String &p_action) {
+	if (p_action != "save_standalone") {
+		return;
+	}
+	branch_variation_dialog->hide();
+	const List<Node *> selection = editor_selection->get_top_selected_node_list();
+	if (selection.size() != 1) {
+		return;
+	}
+	saving_instance_branch = true;
+	_popup_new_scene_from_file_dialog(selection.front()->get());
+}
+
 void SceneTreeDock::_new_scene_from(const String &p_file) {
+	const bool detached_instance = saving_instance_branch;
+	saving_instance_branch = false;
+
 	const List<Node *> selection = editor_selection->get_top_selected_node_list();
 
 	if (selection.size() != 1) {
@@ -3637,9 +3708,14 @@ void SceneTreeDock::_new_scene_from(const String &p_file) {
 	}
 
 	if (copy) {
+		if (detached_instance) {
+			copy->set_scene_file_path(String());
+			copy->set_scene_instance_state(Ref<SceneState>());
+		}
+
 		// Handle Unique Nodes.
 		for (int i = 0; i < copy->get_child_count(false); i++) {
-			_set_node_owner_recursive(copy->get_child(i, false), copy, inverse_duplimap);
+			_set_node_owner_recursive(copy->get_child(i, false), copy, base, inverse_duplimap);
 		}
 		// Root node cannot ever be unique name in its own Scene!
 		copy->set_unique_name_in_owner(false);
@@ -3703,18 +3779,19 @@ void SceneTreeDock::_new_scene_from(const String &p_file) {
 	}
 }
 
-void SceneTreeDock::_set_node_owner_recursive(Node *p_node, Node *p_owner, const HashMap<const Node *, Node *> &p_inverse_duplimap) {
+void SceneTreeDock::_set_node_owner_recursive(Node *p_node, Node *p_owner, Node *p_original_branch_root, const HashMap<const Node *, Node *> &p_inverse_duplimap) {
 	HashMap<const Node *, Node *>::ConstIterator E = p_inverse_duplimap.find(p_node);
+	Node *edited_root = editor_data->get_edited_scene_root();
 
 	if (E) {
 		const Node *original = E->value;
-		if (original->get_owner()) {
+		if (original->get_owner() == edited_root || original->get_owner() == p_original_branch_root) {
 			p_node->set_owner(p_owner);
 		}
 	}
 
 	for (int i = 0; i < p_node->get_child_count(false); i++) {
-		_set_node_owner_recursive(p_node->get_child(i, false), p_owner, p_inverse_duplimap);
+		_set_node_owner_recursive(p_node->get_child(i, false), p_owner, p_original_branch_root, p_inverse_duplimap);
 	}
 }
 
@@ -4236,26 +4313,29 @@ void SceneTreeDock::_popup_node_menu(const Vector2 &p_menu_pos) {
 
 	bool is_tool_scene_open_available = false;
 	bool is_tool_scene_open_inherited_available = false;
+	bool can_new_inherited_from_node = false;
 	if (selection.size() == 1) {
+		Node *sel_node = selection.front()->get();
 		if (profile_allow_editing) {
 			BEGIN_SECTION()
 			menu->add_icon_shortcut(get_editor_theme_icon(SNAME("CreateNewSceneFrom")), ED_GET_SHORTCUT("scene_tree/save_branch_as_scene"), TOOL_NEW_SCENE_FROM);
 		}
 
 		// Group "make_local" etc. with "save_branch_as_scene", if it is available.
-		bool is_external = selection.front()->get()->is_instance();
+		bool is_external = sel_node->is_instance();
 		if (is_external) {
-			bool is_inherited = selection.front()->get()->get_scene_inherited_state().is_valid();
-			bool is_top_level = selection.front()->get()->get_owner() == nullptr;
+			bool is_inherited = sel_node->get_scene_inherited_state().is_valid();
+			bool is_top_level = sel_node->get_owner() == nullptr;
 			if (is_inherited && is_top_level) {
 				if (profile_allow_editing) {
 					BEGIN_SECTION()
 					menu->add_item(TTR("Clear Inheritance"), TOOL_SCENE_CLEAR_INHERITANCE);
 				}
 				is_tool_scene_open_inherited_available = true;
+				can_new_inherited_from_node = ResourceLoader::exists(!sel_node->get_scene_file_path().is_empty() ? sel_node->get_scene_file_path() : sel_node->get_scene_inherited_state()->get_path());
 			} else if (!is_top_level) {
-				bool editable = EditorNode::get_singleton()->get_edited_scene()->is_editable_instance(selection.front()->get());
-				bool placeholder = selection.front()->get()->get_scene_instance_load_placeholder();
+				bool editable = EditorNode::get_singleton()->get_edited_scene()->is_editable_instance(sel_node);
+				bool placeholder = sel_node->get_scene_instance_load_placeholder();
 				if (profile_allow_editing) {
 					BEGIN_SECTION()
 					menu->add_item(TTR("Make Local"), TOOL_SCENE_MAKE_LOCAL);
@@ -4269,7 +4349,14 @@ void SceneTreeDock::_popup_node_menu(const Vector2 &p_menu_pos) {
 					menu->set_item_checked(menu->get_item_idx_from_text(TTR("Load as Placeholder")), placeholder);
 				}
 				is_tool_scene_open_available = true;
+				can_new_inherited_from_node = ResourceLoader::exists(sel_node->get_scene_file_path());
 			}
+		} else if (sel_node == edited_scene && !sel_node->get_scene_file_path().is_empty() && ResourceLoader::exists(sel_node->get_scene_file_path())) {
+			can_new_inherited_from_node = true;
+		}
+		if (can_new_inherited_from_node) {
+			BEGIN_SECTION()
+			menu->add_icon_item(get_editor_theme_icon(SNAME("CreateNewSceneFrom")), TTR("New Inherited Scene"), TOOL_SCENE_NEW_INHERITED);
 		}
 		END_SECTION()
 	}
@@ -4371,6 +4458,8 @@ void SceneTreeDock::_update_tree_menu() {
 	tree_menu->add_check_item(TTR("Hide Filtered Out Parents"), TOOL_HIDE_FILTERED_OUT_PARENTS);
 	tree_menu->set_item_checked(-1, EDITOR_GET("docks/scene_tree/hide_filtered_out_parents"));
 
+	tree_menu->add_separator();
+	tree_menu->add_icon_item(get_editor_theme_icon(SNAME("CreateNewSceneFrom")), TTR("New Inherited Scene..."), TOOL_SCENE_NEW_INHERITED_PICKER);
 	tree_menu->add_separator();
 	tree_menu->add_check_item(TTR("Show Accessibility Warnings"), TOOL_ACCESSIBILITY_WARNINGS);
 	tree_menu->set_item_checked(tree_menu->get_item_index(TOOL_ACCESSIBILITY_WARNINGS), EDITOR_GET("docks/scene_tree/accessibility_warnings"));
@@ -5411,6 +5500,13 @@ SceneTreeDock::SceneTreeDock(Node *p_scene_root, EditorSelection *p_editor_selec
 	new_scene_from_dialog->add_option(TTR("Reset Scale"), Vector<String>(), false);
 	add_child(new_scene_from_dialog);
 	new_scene_from_dialog->connect("file_selected", callable_mp(this, &SceneTreeDock::_new_scene_from));
+
+	branch_variation_dialog = memnew(ConfirmationDialog);
+	branch_variation_dialog->set_title(TTR("Create Scene Variation"));
+	branch_variation_standalone_btn = branch_variation_dialog->add_button(TTR("Save Standalone Copy..."), true, "save_standalone");
+	add_child(branch_variation_dialog);
+	branch_variation_dialog->connect(SceneStringName(confirmed), callable_mp(this, &SceneTreeDock::_branch_variation_confirmed));
+	branch_variation_dialog->connect("custom_action", callable_mp(this, &SceneTreeDock::_branch_variation_custom_action));
 
 	menu = memnew(PopupMenu);
 	add_child(menu);

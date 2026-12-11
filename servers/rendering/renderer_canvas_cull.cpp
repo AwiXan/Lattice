@@ -251,8 +251,9 @@ void RendererCanvasCull::_attach_canvas_item_for_draw(RendererCanvasCull::Item *
 				p_global_rect.position += p_clip_rect.position;
 			}
 
-			// Very important that this is cleared after used in RendererCanvasRender to avoid
-			// potential crashes.
+			// Chain outer-to-inner when multiple ancestor clip/canvas groups start on the same item.
+			// Must be cleared after used in RendererCanvasRender to avoid dangling pointers.
+			ci->canvas_group->next_start_owner = r_canvas_group_from->canvas_group_owner;
 			r_canvas_group_from->canvas_group_owner = ci;
 		}
 	}
@@ -2087,6 +2088,8 @@ void RendererCanvasCull::canvas_item_set_canvas_group_mode(RID p_item, RSE::Canv
 		canvas_item->canvas_group->fit_margin = p_fit_margin;
 		canvas_item->canvas_group->blur_mipmaps = p_blur_mipmaps;
 		canvas_item->canvas_group->clear_margin = p_clear_margin;
+		canvas_item->canvas_group->next_start_owner = nullptr;
+		canvas_item->canvas_group->transparent_composite = false;
 	}
 }
 

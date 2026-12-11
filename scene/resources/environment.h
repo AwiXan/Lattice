@@ -83,6 +83,35 @@ public:
 		DYNAMIC_GI_CASCADE_FORMAT_MAX,
 	};
 
+	enum DynamicGIFramesToConverge {
+		DYNAMIC_GI_CONVERGE_PROJECT_DEFAULT,
+		DYNAMIC_GI_CONVERGE_IN_6_FRAMES,
+		DYNAMIC_GI_CONVERGE_IN_12_FRAMES,
+		DYNAMIC_GI_CONVERGE_IN_18_FRAMES,
+		DYNAMIC_GI_CONVERGE_IN_24_FRAMES,
+		DYNAMIC_GI_CONVERGE_IN_32_FRAMES,
+		DYNAMIC_GI_CONVERGE_MAX
+	};
+
+	enum DynamicGIFramesToUpdateLight {
+		DYNAMIC_GI_UPDATE_LIGHT_PROJECT_DEFAULT,
+		DYNAMIC_GI_UPDATE_LIGHT_IN_1_FRAME,
+		DYNAMIC_GI_UPDATE_LIGHT_IN_2_FRAMES,
+		DYNAMIC_GI_UPDATE_LIGHT_IN_4_FRAMES,
+		DYNAMIC_GI_UPDATE_LIGHT_IN_8_FRAMES,
+		DYNAMIC_GI_UPDATE_LIGHT_IN_16_FRAMES,
+		DYNAMIC_GI_UPDATE_LIGHT_MAX
+	};
+
+	enum DynamicGIInactiveProbeFrames {
+		DYNAMIC_GI_INACTIVE_PROBE_PROJECT_DEFAULT,
+		DYNAMIC_GI_INACTIVE_PROBE_1_FRAME,
+		DYNAMIC_GI_INACTIVE_PROBE_2_FRAMES,
+		DYNAMIC_GI_INACTIVE_PROBE_4_FRAMES,
+		DYNAMIC_GI_INACTIVE_PROBE_8_FRAMES,
+		DYNAMIC_GI_INACTIVE_PROBE_MAX
+	};
+
 	enum FogMode {
 		FOG_MODE_EXPONENTIAL,
 		FOG_MODE_DEPTH,
@@ -172,6 +201,19 @@ private:
 	float dynamic_gi_occlusion_bias = 0.1;
 	bool dynamic_gi_filter_ambient = true;
 	bool dynamic_gi_filter_reflections = true;
+	float dynamic_gi_last_cascade_fade = 0.25;
+	float dynamic_gi_sky_energy = 1.0;
+	float dynamic_gi_diffuse_energy = 1.0;
+	float dynamic_gi_specular_energy = 1.0;
+	float dynamic_gi_bounce_saturation = 1.0;
+	float dynamic_gi_saturation = 1.0;
+	float dynamic_gi_probe_filter_strength = 0.7;
+	float dynamic_gi_reflection_roughness_threshold = 0.35;
+	float dynamic_gi_reflection_filter_strength = 1.0;
+	float dynamic_gi_normal_weight = 1.0;
+	DynamicGIFramesToConverge dynamic_gi_frames_to_converge = DYNAMIC_GI_CONVERGE_PROJECT_DEFAULT;
+	DynamicGIFramesToUpdateLight dynamic_gi_frames_to_update_light = DYNAMIC_GI_UPDATE_LIGHT_PROJECT_DEFAULT;
+	DynamicGIInactiveProbeFrames dynamic_gi_inactive_probe_frames = DYNAMIC_GI_INACTIVE_PROBE_PROJECT_DEFAULT;
 	void _update_dynamic_gi();
 
 	// Glow
@@ -374,6 +416,32 @@ public:
 	bool is_dynamic_gi_filtering_ambient() const;
 	void set_dynamic_gi_filter_reflections(bool p_enabled);
 	bool is_dynamic_gi_filtering_reflections() const;
+	void set_dynamic_gi_last_cascade_fade(float p_fade);
+	float get_dynamic_gi_last_cascade_fade() const;
+	void set_dynamic_gi_sky_energy(float p_energy);
+	float get_dynamic_gi_sky_energy() const;
+	void set_dynamic_gi_diffuse_energy(float p_energy);
+	float get_dynamic_gi_diffuse_energy() const;
+	void set_dynamic_gi_specular_energy(float p_energy);
+	float get_dynamic_gi_specular_energy() const;
+	void set_dynamic_gi_bounce_saturation(float p_saturation);
+	float get_dynamic_gi_bounce_saturation() const;
+	void set_dynamic_gi_saturation(float p_saturation);
+	float get_dynamic_gi_saturation() const;
+	void set_dynamic_gi_probe_filter_strength(float p_strength);
+	float get_dynamic_gi_probe_filter_strength() const;
+	void set_dynamic_gi_reflection_roughness_threshold(float p_threshold);
+	float get_dynamic_gi_reflection_roughness_threshold() const;
+	void set_dynamic_gi_reflection_filter_strength(float p_strength);
+	float get_dynamic_gi_reflection_filter_strength() const;
+	void set_dynamic_gi_normal_weight(float p_weight);
+	float get_dynamic_gi_normal_weight() const;
+	void set_dynamic_gi_frames_to_converge(DynamicGIFramesToConverge p_frames);
+	DynamicGIFramesToConverge get_dynamic_gi_frames_to_converge() const;
+	void set_dynamic_gi_frames_to_update_light(DynamicGIFramesToUpdateLight p_frames);
+	DynamicGIFramesToUpdateLight get_dynamic_gi_frames_to_update_light() const;
+	void set_dynamic_gi_inactive_probe_frames(DynamicGIInactiveProbeFrames p_frames);
+	DynamicGIInactiveProbeFrames get_dynamic_gi_inactive_probe_frames() const;
 
 	// Glow
 	void set_glow_enabled(bool p_enabled);
@@ -493,5 +561,8 @@ VARIANT_ENUM_CAST(Environment::ReflectionSource)
 VARIANT_ENUM_CAST(Environment::ToneMapper)
 VARIANT_ENUM_CAST(Environment::DynamicGIMode)
 VARIANT_ENUM_CAST(Environment::DynamicGICascadeFormat)
+VARIANT_ENUM_CAST(Environment::DynamicGIFramesToConverge)
+VARIANT_ENUM_CAST(Environment::DynamicGIFramesToUpdateLight)
+VARIANT_ENUM_CAST(Environment::DynamicGIInactiveProbeFrames)
 VARIANT_ENUM_CAST(Environment::GlowBlendMode)
 VARIANT_ENUM_CAST(Environment::FogMode)
