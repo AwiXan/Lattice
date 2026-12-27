@@ -157,6 +157,8 @@ public:
 	virtual void decal_set_distance_fade(RID p_decal, bool p_enabled, float p_begin, float p_length) override {}
 	virtual void decal_set_fade(RID p_decal, float p_above, float p_below) override {}
 	virtual void decal_set_normal_fade(RID p_decal, float p_fade) override {}
+	virtual void decal_set_orm_blend_modes(RID p_decal, RSE::DecalORMBlendMode p_ao_mode, RSE::DecalORMBlendMode p_roughness_mode, RSE::DecalORMBlendMode p_metallic_mode) override {}
+	virtual void decal_set_target_instances(RID p_decal, bool p_enabled, const Vector<RID> &p_instances) override {}
 
 	virtual AABB decal_get_aabb(RID p_decal) const override { return AABB(); }
 	virtual uint32_t decal_get_cull_mask(RID p_decal) const override { return 0; }

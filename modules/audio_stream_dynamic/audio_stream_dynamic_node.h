@@ -214,6 +214,7 @@ class AudioStreamDynamicNodeWavePlayer : public AudioStreamDynamicNode {
 
 	Ref<AudioStream> stream;
 	bool loop = false;
+	bool respect_import_loop = true;
 	float pitch_scale = 1.0f;
 	float gain = 1.0f;
 	float start_offset = 0.0f;
@@ -246,6 +247,9 @@ public:
 
 	void set_loop(bool p_loop);
 	bool get_loop() const { return loop; }
+
+	void set_respect_import_loop(bool p_respect);
+	bool get_respect_import_loop() const { return respect_import_loop; }
 
 	void set_pitch_scale(float p_pitch);
 	float get_pitch_scale() const { return pitch_scale; }
@@ -294,6 +298,7 @@ class AudioStreamDynamicNodeRandomContainer : public AudioStreamDynamicNode {
 	Vector2 pitch_range = Vector2(0.95f, 1.05f);
 	Vector2 gain_range = Vector2(0.841395f, 1.0f);
 	bool loop = false;
+	bool respect_import_loop = true;
 	bool play_on_start = true;
 	int max_voices = 4;
 	VoiceStealMode voice_steal_mode = STEAL_OLDEST;
@@ -348,6 +353,9 @@ public:
 	void set_loop(bool p_loop);
 	bool get_loop() const { return loop; }
 
+	void set_respect_import_loop(bool p_respect);
+	bool get_respect_import_loop() const { return respect_import_loop; }
+
 	void set_play_on_start(bool p_play);
 	bool get_play_on_start() const { return play_on_start; }
 
@@ -381,6 +389,7 @@ private:
 	float reset_timeout = 0.0f;
 	float pitch_scale = 1.0f;
 	float gain = 1.0f;
+	bool respect_import_loop = true;
 	bool play_on_start = true;
 	int max_voices = 4;
 	VoiceStealMode voice_steal_mode = STEAL_OLDEST;
@@ -419,6 +428,9 @@ public:
 	void set_gain(float p_gain);
 	float get_gain() const { return gain; }
 
+	void set_respect_import_loop(bool p_respect);
+	bool get_respect_import_loop() const { return respect_import_loop; }
+
 	void set_play_on_start(bool p_play);
 	bool get_play_on_start() const { return play_on_start; }
 
@@ -453,6 +465,7 @@ class AudioStreamDynamicNodeStitchPlayer : public AudioStreamDynamicNode {
 	float crossfade_ms = 5.0f;
 	float pitch_scale = 1.0f;
 	float gain = 1.0f;
+	bool respect_import_loop = true;
 	bool play_on_start = true;
 
 protected:
@@ -487,6 +500,9 @@ public:
 
 	void set_gain(float p_gain);
 	float get_gain() const { return gain; }
+
+	void set_respect_import_loop(bool p_respect);
+	bool get_respect_import_loop() const { return respect_import_loop; }
 
 	void set_play_on_start(bool p_play);
 	bool get_play_on_start() const { return play_on_start; }
@@ -948,13 +964,21 @@ public:
 		DRIVE_ATAN = 1,
 		DRIVE_HARD_CLIP = 2,
 		DRIVE_FOLD = 3,
+		DRIVE_OVERDRIVE = 4,
+		DRIVE_WAVESHAPE = 5,
+		DRIVE_BITCRUSH = 6,
 	};
 
 private:
 	DriveMode drive_mode = DRIVE_TANH;
-	float drive = 2.0f;
+	float drive = 0.5f;
+	float pre_gain_db = 0.0f;
+	float tone_hz = 12000.0f;
 	float mix = 1.0f;
 	float output_gain = 1.0f;
+	bool auto_gain = true;
+	float bit_depth = 4.0f;
+	float downsample_hz = 4000.0f;
 
 protected:
 	static void _bind_methods();
@@ -977,11 +1001,26 @@ public:
 	void set_drive(float p_drive);
 	float get_drive() const { return drive; }
 
+	void set_pre_gain_db(float p_db);
+	float get_pre_gain_db() const { return pre_gain_db; }
+
+	void set_tone_hz(float p_hz);
+	float get_tone_hz() const { return tone_hz; }
+
 	void set_mix(float p_mix);
 	float get_mix() const { return mix; }
 
 	void set_output_gain(float p_gain);
 	float get_output_gain() const { return output_gain; }
+
+	void set_auto_gain(bool p_enable);
+	bool get_auto_gain() const { return auto_gain; }
+
+	void set_bit_depth(float p_bits);
+	float get_bit_depth() const { return bit_depth; }
+
+	void set_downsample_hz(float p_hz);
+	float get_downsample_hz() const { return downsample_hz; }
 };
 
 VARIANT_ENUM_CAST(AudioStreamDynamicNodeDistortion::DriveMode);
@@ -1131,3 +1170,414 @@ public:
 };
 
 VARIANT_ENUM_CAST(AudioStreamDynamicNodeTriggerRepeat::Mode);
+
+// 27. FloatConstant
+class AudioStreamDynamicNodeFloatConstant : public AudioStreamDynamicNode {
+	GDCLASS(AudioStreamDynamicNodeFloatConstant, AudioStreamDynamicNode);
+
+	float value = 0.0f;
+
+protected:
+	static void _bind_methods();
+
+public:
+	virtual String get_caption() const override { return "Float Constant"; }
+	virtual String get_category() const override { return "Math"; }
+
+	virtual int get_output_port_count() const override { return 1; }
+	virtual PortType get_output_port_type(int p_port) const override { return PORT_TYPE_FLOAT; }
+	virtual String get_output_port_name(int p_port) const override { return "value"; }
+
+	void set_value(float p_val);
+	float get_value() const { return value; }
+};
+
+// 28. Math (Binary float operator)
+class AudioStreamDynamicNodeMath : public AudioStreamDynamicNode {
+	GDCLASS(AudioStreamDynamicNodeMath, AudioStreamDynamicNode);
+
+public:
+	enum Operation {
+		OP_ADD = 0,
+		OP_SUBTRACT = 1,
+		OP_MULTIPLY = 2,
+		OP_DIVIDE = 3,
+		OP_POWER = 4,
+		OP_MODULO = 5,
+		OP_MIN = 6,
+		OP_MAX = 7,
+	};
+
+private:
+	Operation operation = OP_MULTIPLY;
+	float default_a = 0.0f;
+	float default_b = 1.0f;
+
+protected:
+	static void _bind_methods();
+
+public:
+	virtual String get_caption() const override { return "Math"; }
+	virtual String get_category() const override { return "Math"; }
+
+	virtual int get_input_port_count() const override { return 2; }
+	virtual PortType get_input_port_type(int p_port) const override { return PORT_TYPE_FLOAT; }
+	virtual String get_input_port_name(int p_port) const override { return p_port == 0 ? "a" : "b"; }
+
+	virtual int get_output_port_count() const override { return 1; }
+	virtual PortType get_output_port_type(int p_port) const override { return PORT_TYPE_FLOAT; }
+	virtual String get_output_port_name(int p_port) const override { return "value"; }
+
+	void set_operation(Operation p_op);
+	Operation get_operation() const { return operation; }
+
+	void set_default_a(float p_val);
+	float get_default_a() const { return default_a; }
+
+	void set_default_b(float p_val);
+	float get_default_b() const { return default_b; }
+};
+
+VARIANT_ENUM_CAST(AudioStreamDynamicNodeMath::Operation);
+
+// 29. MathFunc (Unary float function)
+class AudioStreamDynamicNodeMathFunc : public AudioStreamDynamicNode {
+	GDCLASS(AudioStreamDynamicNodeMathFunc, AudioStreamDynamicNode);
+
+public:
+	enum Function {
+		FUNC_ABS = 0,
+		FUNC_NEGATE = 1,
+		FUNC_ONE_MINUS = 2,
+		FUNC_SQRT = 3,
+		FUNC_SQUARE = 4,
+		FUNC_SIN = 5,
+		FUNC_COS = 6,
+		FUNC_FLOOR = 7,
+		FUNC_CEIL = 8,
+		FUNC_ROUND = 9,
+		FUNC_FRACT = 10,
+		FUNC_SIGN = 11,
+		FUNC_EXP = 12,
+		FUNC_LOG = 13,
+		FUNC_DB_TO_LINEAR = 14,
+		FUNC_LINEAR_TO_DB = 15,
+		FUNC_SEMITONES_TO_PITCH = 16,
+	};
+
+private:
+	Function function = FUNC_ABS;
+	float default_value = 0.0f;
+
+protected:
+	static void _bind_methods();
+
+public:
+	virtual String get_caption() const override { return "Math Function"; }
+	virtual String get_category() const override { return "Math"; }
+
+	virtual int get_input_port_count() const override { return 1; }
+	virtual PortType get_input_port_type(int p_port) const override { return PORT_TYPE_FLOAT; }
+	virtual String get_input_port_name(int p_port) const override { return "value"; }
+
+	virtual int get_output_port_count() const override { return 1; }
+	virtual PortType get_output_port_type(int p_port) const override { return PORT_TYPE_FLOAT; }
+	virtual String get_output_port_name(int p_port) const override { return "value"; }
+
+	void set_function(Function p_func);
+	Function get_function() const { return function; }
+
+	void set_default_value(float p_val);
+	float get_default_value() const { return default_value; }
+};
+
+VARIANT_ENUM_CAST(AudioStreamDynamicNodeMathFunc::Function);
+
+// 30. Clamp
+class AudioStreamDynamicNodeClamp : public AudioStreamDynamicNode {
+	GDCLASS(AudioStreamDynamicNodeClamp, AudioStreamDynamicNode);
+
+	float default_value = 0.0f;
+	float min_value = 0.0f;
+	float max_value = 1.0f;
+
+protected:
+	static void _bind_methods();
+
+public:
+	virtual String get_caption() const override { return "Clamp"; }
+	virtual String get_category() const override { return "Math"; }
+
+	virtual int get_input_port_count() const override { return 3; }
+	virtual PortType get_input_port_type(int p_port) const override { return PORT_TYPE_FLOAT; }
+	virtual String get_input_port_name(int p_port) const override;
+
+	virtual int get_output_port_count() const override { return 1; }
+	virtual PortType get_output_port_type(int p_port) const override { return PORT_TYPE_FLOAT; }
+	virtual String get_output_port_name(int p_port) const override { return "value"; }
+
+	void set_default_value(float p_val);
+	float get_default_value() const { return default_value; }
+
+	void set_min_value(float p_min);
+	float get_min_value() const { return min_value; }
+
+	void set_max_value(float p_max);
+	float get_max_value() const { return max_value; }
+};
+
+// 31. Lerp / InverseLerp / Smoothstep
+class AudioStreamDynamicNodeLerp : public AudioStreamDynamicNode {
+	GDCLASS(AudioStreamDynamicNodeLerp, AudioStreamDynamicNode);
+
+public:
+	enum Mode {
+		MODE_LERP = 0,
+		MODE_INVERSE_LERP = 1,
+		MODE_SMOOTHSTEP = 2,
+	};
+
+private:
+	Mode mode = MODE_LERP;
+	float default_a = 0.0f;
+	float default_b = 1.0f;
+	float default_t = 0.5f;
+	bool clamp_result = true;
+
+protected:
+	static void _bind_methods();
+
+public:
+	virtual String get_caption() const override { return "Lerp"; }
+	virtual String get_category() const override { return "Math"; }
+
+	virtual int get_input_port_count() const override { return 3; }
+	virtual PortType get_input_port_type(int p_port) const override { return PORT_TYPE_FLOAT; }
+	virtual String get_input_port_name(int p_port) const override;
+
+	virtual int get_output_port_count() const override { return 1; }
+	virtual PortType get_output_port_type(int p_port) const override { return PORT_TYPE_FLOAT; }
+	virtual String get_output_port_name(int p_port) const override { return "value"; }
+
+	void set_mode(Mode p_mode);
+	Mode get_mode() const { return mode; }
+
+	void set_default_a(float p_val);
+	float get_default_a() const { return default_a; }
+
+	void set_default_b(float p_val);
+	float get_default_b() const { return default_b; }
+
+	void set_default_t(float p_val);
+	float get_default_t() const { return default_t; }
+
+	void set_clamp_result(bool p_clamp);
+	bool get_clamp_result() const { return clamp_result; }
+};
+
+VARIANT_ENUM_CAST(AudioStreamDynamicNodeLerp::Mode);
+
+// 32. Compare
+class AudioStreamDynamicNodeCompare : public AudioStreamDynamicNode {
+	GDCLASS(AudioStreamDynamicNodeCompare, AudioStreamDynamicNode);
+
+public:
+	enum Comparison {
+		CMP_GREATER = 0,
+		CMP_GREATER_EQUAL = 1,
+		CMP_LESS = 2,
+		CMP_LESS_EQUAL = 3,
+		CMP_EQUAL = 4,
+		CMP_NOT_EQUAL = 5,
+	};
+
+private:
+	Comparison comparison = CMP_GREATER;
+	float default_a = 0.0f;
+	float default_b = 0.0f;
+
+protected:
+	static void _bind_methods();
+
+public:
+	virtual String get_caption() const override { return "Compare"; }
+	virtual String get_category() const override { return "Math"; }
+
+	virtual int get_input_port_count() const override { return 2; }
+	virtual PortType get_input_port_type(int p_port) const override { return PORT_TYPE_FLOAT; }
+	virtual String get_input_port_name(int p_port) const override { return p_port == 0 ? "a" : "b"; }
+
+	virtual int get_output_port_count() const override { return 1; }
+	virtual PortType get_output_port_type(int p_port) const override { return PORT_TYPE_BOOL; }
+	virtual String get_output_port_name(int p_port) const override { return "result"; }
+
+	void set_comparison(Comparison p_cmp);
+	Comparison get_comparison() const { return comparison; }
+
+	void set_default_a(float p_val);
+	float get_default_a() const { return default_a; }
+
+	void set_default_b(float p_val);
+	float get_default_b() const { return default_b; }
+};
+
+VARIANT_ENUM_CAST(AudioStreamDynamicNodeCompare::Comparison);
+
+// 33. Select Float
+class AudioStreamDynamicNodeSelect : public AudioStreamDynamicNode {
+	GDCLASS(AudioStreamDynamicNodeSelect, AudioStreamDynamicNode);
+
+	bool default_condition = false;
+	float default_true = 1.0f;
+	float default_false = 0.0f;
+
+protected:
+	static void _bind_methods();
+
+public:
+	virtual String get_caption() const override { return "Select Float"; }
+	virtual String get_category() const override { return "Math"; }
+
+	virtual int get_input_port_count() const override { return 3; }
+	virtual PortType get_input_port_type(int p_port) const override { return p_port == 0 ? PORT_TYPE_BOOL : PORT_TYPE_FLOAT; }
+	virtual String get_input_port_name(int p_port) const override;
+
+	virtual int get_output_port_count() const override { return 1; }
+	virtual PortType get_output_port_type(int p_port) const override { return PORT_TYPE_FLOAT; }
+	virtual String get_output_port_name(int p_port) const override { return "value"; }
+
+	void set_default_condition(bool p_cond);
+	bool get_default_condition() const { return default_condition; }
+
+	void set_default_true(float p_val);
+	float get_default_true() const { return default_true; }
+
+	void set_default_false(float p_val);
+	float get_default_false() const { return default_false; }
+};
+
+// 34. Gain (Audio DSP)
+class AudioStreamDynamicNodeGain : public AudioStreamDynamicNode {
+	GDCLASS(AudioStreamDynamicNodeGain, AudioStreamDynamicNode);
+
+	float gain = 1.0f;
+
+protected:
+	static void _bind_methods();
+
+public:
+	virtual String get_caption() const override { return "Gain"; }
+	virtual String get_category() const override { return "DSP"; }
+
+	virtual int get_input_port_count() const override { return 2; }
+	virtual PortType get_input_port_type(int p_port) const override { return p_port == 0 ? PORT_TYPE_AUDIO : PORT_TYPE_FLOAT; }
+	virtual String get_input_port_name(int p_port) const override { return p_port == 0 ? "audio" : "gain"; }
+
+	virtual int get_output_port_count() const override { return 1; }
+	virtual PortType get_output_port_type(int p_port) const override { return PORT_TYPE_AUDIO; }
+	virtual String get_output_port_name(int p_port) const override { return "audio"; }
+
+	void set_gain(float p_gain);
+	float get_gain() const { return gain; }
+};
+
+// 35. Remap (Linear range mapping with optional clamp)
+class AudioStreamDynamicNodeRemap : public AudioStreamDynamicNode {
+	GDCLASS(AudioStreamDynamicNodeRemap, AudioStreamDynamicNode);
+
+	float in_min = 0.0f;
+	float in_max = 1.0f;
+	float out_min = 0.0f;
+	float out_max = 1.0f;
+	bool clamp_result = true;
+
+protected:
+	static void _bind_methods();
+
+public:
+	virtual String get_caption() const override { return "Remap"; }
+	virtual String get_category() const override { return "Math"; }
+
+	virtual int get_input_port_count() const override { return 5; }
+	virtual PortType get_input_port_type(int p_port) const override { return PORT_TYPE_FLOAT; }
+	virtual String get_input_port_name(int p_port) const override;
+
+	virtual int get_output_port_count() const override { return 1; }
+	virtual PortType get_output_port_type(int p_port) const override { return PORT_TYPE_FLOAT; }
+	virtual String get_output_port_name(int p_port) const override { return "Out"; }
+
+	void set_in_min(float p_val);
+	float get_in_min() const { return in_min; }
+
+	void set_in_max(float p_val);
+	float get_in_max() const { return in_max; }
+
+	void set_out_min(float p_val);
+	float get_out_min() const { return out_min; }
+
+	void set_out_max(float p_val);
+	float get_out_max() const { return out_max; }
+
+	void set_clamp_result(bool p_clamp);
+	bool get_clamp_result() const { return clamp_result; }
+};
+
+// 36. Equalizer (multi-band EQ with configurable band count & divider frequencies)
+class AudioStreamDynamicNodeEqualizer : public AudioStreamDynamicNode {
+	GDCLASS(AudioStreamDynamicNodeEqualizer, AudioStreamDynamicNode);
+
+public:
+	static constexpr int MAX_EQ_BANDS = 10;
+
+private:
+	int band_count = 5;
+	PackedFloat32Array divider_frequencies;
+	PackedFloat32Array band_gains_db;
+	float mix = 1.0f;
+	float output_gain = 1.0f;
+
+	static PackedFloat32Array _sanitize_dividers(const PackedFloat32Array &p_freqs);
+
+protected:
+	static void _bind_methods();
+
+public:
+	AudioStreamDynamicNodeEqualizer();
+
+	static PackedFloat32Array compute_default_dividers(int p_band_count);
+
+	virtual String get_caption() const override { return "Equalizer"; }
+	virtual String get_category() const override { return "DSP"; }
+
+	virtual int get_input_port_count() const override { return 1 + band_count; }
+	virtual PortType get_input_port_type(int p_port) const override { return p_port == 0 ? PORT_TYPE_AUDIO : PORT_TYPE_FLOAT; }
+	virtual String get_input_port_name(int p_port) const override;
+
+	virtual int get_output_port_count() const override { return 1; }
+	virtual PortType get_output_port_type(int p_port) const override { return PORT_TYPE_AUDIO; }
+	virtual String get_output_port_name(int p_port) const override { return "audio"; }
+
+	void set_band_count(int p_count);
+	int get_band_count() const { return band_count; }
+
+	void set_divider_frequencies(const PackedFloat32Array &p_freqs);
+	PackedFloat32Array get_divider_frequencies() const { return divider_frequencies; }
+
+	void set_band_gains_db(const PackedFloat32Array &p_gains);
+	PackedFloat32Array get_band_gains_db() const { return band_gains_db; }
+
+	void set_band_gain_db(int p_band, float p_db);
+	float get_band_gain_db(int p_band) const;
+
+	void set_divider_frequency(int p_idx, float p_hz);
+	float get_divider_frequency(int p_idx) const;
+
+	void reset_default_dividers();
+	void reset_flat();
+
+	void set_mix(float p_mix);
+	float get_mix() const { return mix; }
+
+	void set_output_gain(float p_gain);
+	float get_output_gain() const { return output_gain; }
+};

@@ -38,6 +38,7 @@
 #include "editor/docks/editor_dock.h"
 #include "editor/docks/editor_dock_manager.h"
 #include "editor/editor_node.h"
+#include "editor/editor_string_names.h"
 #include "editor/editor_undo_redo_manager.h"
 #include "editor/gui/editor_zoom_widget.h"
 #include "editor/scene/canvas_item_editor_plugin.h"
@@ -49,7 +50,9 @@
 #include "scene/gui/dialogs.h"
 #include "scene/gui/label.h"
 #include "scene/gui/menu_button.h"
+#include "scene/gui/option_button.h"
 #include "scene/gui/panel.h"
+#include "scene/gui/popup_menu.h"
 #include "scene/gui/scroll_container.h"
 #include "scene/gui/separator.h"
 #include "scene/gui/slider.h"
@@ -70,7 +73,13 @@ void Polygon2DEditor::_set_node(Node *p_polygon) {
 		node->disconnect(SceneStringName(draw), callable_mp(this, &Polygon2DEditor::_update_available_modes));
 	}
 	node = Object::cast_to<Polygon2D>(p_polygon);
+	dock_active_handle = HANDLE_NONE;
+	dock_hovered_handle = HANDLE_NONE;
+	dock_drawing_shape = false;
+	dock_shape_preview_points.clear();
+	dock_hud_text = String();
 	_update_polygon_editing_state();
+	_update_dock_controls_enabled();
 	canvas->queue_redraw();
 	if (node) {
 		canvas->set_texture_filter(node->get_texture_filter_in_tree());
@@ -79,6 +88,8 @@ void Polygon2DEditor::_set_node(Node *p_polygon) {
 		_update_available_modes();
 		if (current_mode == MODE_MAX) {
 			_select_mode(MODE_POINTS); // Initialize when opening the first time.
+		} else {
+			_select_mode(current_mode);
 		}
 		if (previous_node != node) {
 			_center_view_on_draw();
@@ -91,11 +102,11 @@ void Polygon2DEditor::_set_node(Node *p_polygon) {
 }
 
 Vector2 Polygon2DEditor::_get_offset(int p_idx) const {
-	return node->get_offset();
+	return node ? node->get_offset() : Vector2();
 }
 
 int Polygon2DEditor::_get_polygon_count() const {
-	if (node->get_internal_vertex_count() > 0) {
+	if (!node || node->get_internal_vertex_count() > 0) {
 		return 0; //do not edit if internal vertices exist
 	} else {
 		return 1;
@@ -120,6 +131,8 @@ void Polygon2DEditor::_notification(int p_what) {
 			action_buttons[ACTION_CREATE_INTERNAL]->set_button_icon(get_editor_theme_icon(SNAME("EditInternal")));
 			action_buttons[ACTION_REMOVE_INTERNAL]->set_button_icon(get_editor_theme_icon(SNAME("RemoveInternal")));
 			action_buttons[ACTION_EDIT_POINT]->set_button_icon(get_editor_theme_icon(SNAME("ToolSelect")));
+			action_buttons[ACTION_TRANSFORM]->set_button_icon(get_editor_theme_icon(SNAME("ToolScale")));
+			action_buttons[ACTION_SHAPE]->set_button_icon(get_editor_theme_icon(SNAME("Rectangle")));
 			action_buttons[ACTION_MOVE]->set_button_icon(get_editor_theme_icon(SNAME("ToolMove")));
 			action_buttons[ACTION_ROTATE]->set_button_icon(get_editor_theme_icon(SNAME("ToolRotate")));
 			action_buttons[ACTION_SCALE]->set_button_icon(get_editor_theme_icon(SNAME("ToolScale")));
@@ -128,8 +141,14 @@ void Polygon2DEditor::_notification(int p_what) {
 			action_buttons[ACTION_PAINT_WEIGHT]->set_button_icon(get_editor_theme_icon(SNAME("Bucket")));
 			action_buttons[ACTION_CLEAR_WEIGHT]->set_button_icon(get_editor_theme_icon(SNAME("Clear")));
 
+			dock_flip_h->set_button_icon(get_editor_theme_icon(SNAME("MirrorX")));
+			dock_flip_v->set_button_icon(get_editor_theme_icon(SNAME("MirrorY")));
+			dock_rotate_90->set_button_icon(get_editor_theme_icon(SNAME("RotateRight")));
+
 			b_snap_grid->set_button_icon(get_editor_theme_icon(SNAME("Grid")));
 			b_snap_enable->set_button_icon(get_editor_theme_icon(SNAME("SnapGrid")));
+			_update_dock_controls_enabled();
+			_update_dock_shape_controls();
 
 			vscroll->set_anchors_and_offsets_preset(PRESET_RIGHT_WIDE);
 			hscroll->set_anchors_and_offsets_preset(PRESET_BOTTOM_WIDE);
@@ -155,6 +174,9 @@ void Polygon2DEditor::_notification(int p_what) {
 }
 
 void Polygon2DEditor::_sync_bones() {
+	if (!node) {
+		return;
+	}
 	Skeleton2D *skeleton = nullptr;
 	if (!node->has_node(node->get_skeleton())) {
 		error->set_text(TTR("The skeleton property of the Polygon2D does not point to a Skeleton2D node"));
@@ -254,7 +276,296 @@ void Polygon2DEditor::_bone_paint_selected(int p_index) {
 	canvas->queue_redraw();
 }
 
+void Polygon2DEditor::_update_dock_controls_enabled() {
+	const bool has_node = (node != nullptr);
+	for (int i = 0; i < MODE_MAX; i++) {
+		mode_buttons[i]->set_disabled(!has_node);
+		if (!has_node) {
+			mode_buttons[i]->set_pressed_no_signal(false);
+		}
+	}
+	if (!has_node) {
+		for (int i = 0; i < ACTION_MAX; i++) {
+			action_buttons[i]->hide();
+		}
+		bone_scroll_main_vb->hide();
+		bone_paint_strength->hide();
+		bone_paint_radius->hide();
+		bone_paint_radius_label->hide();
+		dock_shape_bar->hide();
+		dock_flip_h->hide();
+		dock_flip_v->hide();
+		dock_rotate_90->hide();
+		dock_tools_menu->hide();
+		preview_polygon->hide();
+	}
+	edit_menu->set_disabled(!has_node);
+	b_snap_enable->set_disabled(!has_node);
+	b_snap_grid->set_disabled(!has_node);
+	zoom_widget->set_modulate(has_node ? Color(1, 1, 1, 1) : Color(1, 1, 1, 0.4));
+	hscroll->set_visible(has_node);
+	vscroll->set_visible(has_node);
+}
+
+void Polygon2DEditor::_update_dock_shape_controls() {
+	if (!dock_shape_type) {
+		return;
+	}
+	const ShapeType st = ShapeType(dock_shape_type->get_selected_id());
+	dock_shape_sides->set_visible(st == SHAPE_REGULAR_POLYGON || st == SHAPE_STAR);
+	dock_shape_param->set_visible(st == SHAPE_ROUNDED_RECT || st == SHAPE_STAR || st == SHAPE_ARROW);
+}
+
+Rect2 Polygon2DEditor::_dock_compute_bbox(const Vector<Vector2> &p_pts) const {
+	if (p_pts.is_empty()) {
+		return Rect2();
+	}
+	Vector2 vmin = p_pts[0];
+	Vector2 vmax = vmin;
+	for (int i = 1; i < p_pts.size(); i++) {
+		vmin.x = MIN(vmin.x, p_pts[i].x);
+		vmin.y = MIN(vmin.y, p_pts[i].y);
+		vmax.x = MAX(vmax.x, p_pts[i].x);
+		vmax.y = MAX(vmax.y, p_pts[i].y);
+	}
+	return Rect2(vmin, vmax - vmin);
+}
+
+Vector2 Polygon2DEditor::_dock_handle_local_pos(TransformHandle p_handle, const Rect2 &p_bbox) const {
+	const Vector2 p0 = p_bbox.position;
+	const Vector2 p1 = p_bbox.position + p_bbox.size;
+	const Vector2 pc = p0 + p_bbox.size * 0.5;
+	switch (p_handle) {
+		case HANDLE_TL:
+			return Vector2(p0.x, p0.y);
+		case HANDLE_T:
+			return Vector2(pc.x, p0.y);
+		case HANDLE_TR:
+			return Vector2(p1.x, p0.y);
+		case HANDLE_R:
+			return Vector2(p1.x, pc.y);
+		case HANDLE_BR:
+			return Vector2(p1.x, p1.y);
+		case HANDLE_B:
+			return Vector2(pc.x, p1.y);
+		case HANDLE_BL:
+			return Vector2(p0.x, p1.y);
+		case HANDLE_L:
+			return Vector2(p0.x, pc.y);
+		default:
+			return pc;
+	}
+}
+
+Vector2 Polygon2DEditor::_dock_opposite_handle_local_pos(TransformHandle p_handle, const Rect2 &p_bbox) const {
+	switch (p_handle) {
+		case HANDLE_TL:
+			return _dock_handle_local_pos(HANDLE_BR, p_bbox);
+		case HANDLE_T:
+			return _dock_handle_local_pos(HANDLE_B, p_bbox);
+		case HANDLE_TR:
+			return _dock_handle_local_pos(HANDLE_BL, p_bbox);
+		case HANDLE_R:
+			return _dock_handle_local_pos(HANDLE_L, p_bbox);
+		case HANDLE_BR:
+			return _dock_handle_local_pos(HANDLE_TL, p_bbox);
+		case HANDLE_B:
+			return _dock_handle_local_pos(HANDLE_T, p_bbox);
+		case HANDLE_BL:
+			return _dock_handle_local_pos(HANDLE_TR, p_bbox);
+		case HANDLE_L:
+			return _dock_handle_local_pos(HANDLE_R, p_bbox);
+		default:
+			return p_bbox.get_center();
+	}
+}
+
+Polygon2DEditor::TransformHandle Polygon2DEditor::_dock_hit_test_handle(const Vector2 &p_screen_pos, const Transform2D &p_mtx, const Rect2 &p_bbox) const {
+	const real_t grab_r = MAX(real_t(10.0 * EDSCALE), real_t(EDITOR_GET("editors/polygon_editor/point_grab_radius")) * 0.9);
+	const real_t grab_r2 = grab_r * grab_r;
+
+	const Vector2 top_mid = p_mtx.xform(_dock_handle_local_pos(HANDLE_T, p_bbox));
+	const Vector2 rot_pos = top_mid + Vector2(0, -28.0 * EDSCALE);
+	if (p_screen_pos.distance_squared_to(rot_pos) <= grab_r2) {
+		return HANDLE_ROTATE;
+	}
+	for (int h = HANDLE_TL; h <= HANDLE_L; h++) {
+		const Vector2 hp = p_mtx.xform(_dock_handle_local_pos(TransformHandle(h), p_bbox));
+		if (p_screen_pos.distance_squared_to(hp) <= grab_r2) {
+			return TransformHandle(h);
+		}
+	}
+	const Rect2 srect(p_mtx.xform(p_bbox.position), p_mtx.xform(p_bbox.position + p_bbox.size) - p_mtx.xform(p_bbox.position));
+	if (srect.abs().has_point(p_screen_pos)) {
+		return HANDLE_MOVE;
+	}
+	return HANDLE_NONE;
+}
+
+void Polygon2DEditor::_dock_draw_hud(const Vector2 &p_pos, const String &p_text) {
+	if (p_text.is_empty()) {
+		return;
+	}
+	Ref<Font> font = get_theme_font(SNAME("bold"), EditorStringName(EditorFonts));
+	const int font_size = get_theme_font_size(SNAME("bold_size"), EditorStringName(EditorFonts));
+	const Size2 sz = font->get_string_size(p_text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size);
+	const Rect2 bg(p_pos, sz + Size2(12, 6) * EDSCALE);
+	canvas->draw_rect(bg, Color(0.08, 0.1, 0.13, 0.88), true);
+	canvas->draw_rect(bg, Color(0.35, 0.85, 1.0, 0.8), false, 1.0);
+	canvas->draw_string(font, bg.position + Vector2(6 * EDSCALE, 3 * EDSCALE + font->get_ascent(font_size)), p_text, HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, Color(0.95, 0.98, 1.0));
+}
+
+void Polygon2DEditor::_dock_commit_shape(const Vector<Vector2> &p_points, const String &p_action_name) {
+	if (!node || p_points.size() < 3) {
+		return;
+	}
+	Vector<Vector2> prev_poly = node->get_polygon();
+	Vector<Vector2> prev_uv = node->get_uv();
+	EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
+	undo_redo->create_action(p_action_name);
+	undo_redo->add_do_method(node, "set_polygon", p_points);
+	undo_redo->add_undo_method(node, "set_polygon", prev_poly);
+	if (prev_uv.size() != p_points.size() || prev_poly.is_empty()) {
+		undo_redo->add_do_method(node, "set_uv", p_points);
+		undo_redo->add_undo_method(node, "set_uv", prev_uv);
+	}
+	undo_redo->add_do_method(CanvasItemEditor::get_singleton(), "update_viewport");
+	undo_redo->add_undo_method(CanvasItemEditor::get_singleton(), "update_viewport");
+	undo_redo->commit_action();
+
+	_update_available_modes();
+	_set_action(ACTION_TRANSFORM);
+	canvas->queue_redraw();
+}
+
+void Polygon2DEditor::_dock_apply_flip(bool p_horizontal) {
+	if (!node) {
+		return;
+	}
+	Vector<Vector2> pts = (current_mode == MODE_UV) ? node->get_uv() : node->get_polygon();
+	if (pts.is_empty()) {
+		return;
+	}
+	const Vector2 center = _dock_compute_bbox(pts).get_center();
+	Vector<Vector2> next_pts = pts;
+	for (int i = 0; i < next_pts.size(); i++) {
+		if (p_horizontal) {
+			next_pts.write[i].x = center.x * 2.0 - next_pts[i].x;
+		} else {
+			next_pts.write[i].y = center.y * 2.0 - next_pts[i].y;
+		}
+	}
+	if (current_mode != MODE_UV) {
+		next_pts.reverse();
+	}
+	EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
+	undo_redo->create_action(p_horizontal ? TTR("Flip Horizontally") : TTR("Flip Vertically"));
+	const char *setter = (current_mode == MODE_UV) ? "set_uv" : "set_polygon";
+	undo_redo->add_do_method(node, setter, next_pts);
+	undo_redo->add_undo_method(node, setter, pts);
+	undo_redo->add_do_method(CanvasItemEditor::get_singleton(), "update_viewport");
+	undo_redo->add_undo_method(CanvasItemEditor::get_singleton(), "update_viewport");
+	undo_redo->commit_action();
+	canvas->queue_redraw();
+}
+
+void Polygon2DEditor::_dock_apply_rotate_90() {
+	if (!node) {
+		return;
+	}
+	Vector<Vector2> pts = (current_mode == MODE_UV) ? node->get_uv() : node->get_polygon();
+	if (pts.is_empty()) {
+		return;
+	}
+	const Vector2 center = _dock_compute_bbox(pts).get_center();
+	Vector<Vector2> next_pts = pts;
+	for (int i = 0; i < next_pts.size(); i++) {
+		const Vector2 d = next_pts[i] - center;
+		next_pts.write[i] = center + Vector2(-d.y, d.x);
+	}
+	EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
+	undo_redo->create_action(TTR("Rotate 90 Degrees"));
+	const char *setter = (current_mode == MODE_UV) ? "set_uv" : "set_polygon";
+	undo_redo->add_do_method(node, setter, next_pts);
+	undo_redo->add_undo_method(node, setter, pts);
+	undo_redo->add_do_method(CanvasItemEditor::get_singleton(), "update_viewport");
+	undo_redo->add_undo_method(CanvasItemEditor::get_singleton(), "update_viewport");
+	undo_redo->commit_action();
+	canvas->queue_redraw();
+}
+
+void Polygon2DEditor::_dock_apply_tool_option(int p_option) {
+	if (!node) {
+		return;
+	}
+	if (p_option >= DOCK_TOOL_INSERT_SHAPE_BASE) {
+		const ShapeType st = ShapeType(p_option - DOCK_TOOL_INSERT_SHAPE_BASE);
+		const int sides = dock_shape_sides ? int(dock_shape_sides->get_value()) : 6;
+		const real_t param = dock_shape_param ? real_t(dock_shape_param->get_value()) : 0.25;
+		Vector2 c = draw_offset + (canvas->get_size() * 0.5) / MAX(draw_zoom, real_t(0.01));
+		if (node->get_texture().is_valid()) {
+			c = node->get_texture()->get_size() * 0.5;
+		}
+		Vector<Vector2> pts = generate_shape_points(st, Rect2(c - Vector2(64, 64), Vector2(128, 128)), sides, param);
+		_dock_commit_shape(pts, TTR("Insert Polygon Shape"));
+		return;
+	}
+	Vector<Vector2> pts = (current_mode == MODE_UV) ? node->get_uv() : node->get_polygon();
+	const int n = pts.size();
+	if (n == 0) {
+		return;
+	}
+	Vector<Vector2> next_pts;
+	String act_name = TTR("Edit Polygon");
+	if (p_option == DOCK_TOOL_SUBDIVIDE) {
+		if (n < 2) {
+			return;
+		}
+		for (int i = 0; i < n; i++) {
+			next_pts.push_back(pts[i]);
+			next_pts.push_back((pts[i] + pts[(i + 1) % n]) * 0.5);
+		}
+		act_name = TTR("Subdivide Polygon Edges");
+	} else if (p_option == DOCK_TOOL_SMOOTH) {
+		if (n < 3) {
+			return;
+		}
+		next_pts = pts;
+		for (int i = 0; i < n; i++) {
+			next_pts.write[i] = pts[i].lerp((pts[(i - 1 + n) % n] + pts[(i + 1) % n]) * 0.5, 0.5);
+		}
+		act_name = TTR("Smooth Polygon Vertices");
+	} else if (p_option == DOCK_TOOL_REVERSE_WINDING) {
+		next_pts = pts;
+		next_pts.reverse();
+		act_name = TTR("Reverse Polygon Winding");
+	} else if (p_option == DOCK_TOOL_CENTER_ORIGIN) {
+		const Vector2 center = _dock_compute_bbox(pts).get_center();
+		next_pts.resize(n);
+		for (int i = 0; i < n; i++) {
+			next_pts.write[i] = pts[i] - center;
+		}
+		act_name = TTR("Center Polygon on Origin");
+	} else {
+		return;
+	}
+
+	EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
+	undo_redo->create_action(act_name);
+	const char *setter = (current_mode == MODE_UV) ? "set_uv" : "set_polygon";
+	undo_redo->add_do_method(node, setter, next_pts);
+	undo_redo->add_undo_method(node, setter, pts);
+	undo_redo->add_do_method(CanvasItemEditor::get_singleton(), "update_viewport");
+	undo_redo->add_undo_method(CanvasItemEditor::get_singleton(), "update_viewport");
+	undo_redo->commit_action();
+	canvas->queue_redraw();
+}
+
 void Polygon2DEditor::_select_mode(int p_mode) {
+	if (!node) {
+		_update_dock_controls_enabled();
+		return;
+	}
 	current_mode = Mode(p_mode);
 	mode_buttons[current_mode]->set_pressed(true);
 	for (int i = 0; i < ACTION_MAX; i++) {
@@ -264,18 +575,29 @@ void Polygon2DEditor::_select_mode(int p_mode) {
 	bone_paint_strength->hide();
 	bone_paint_radius->hide();
 	bone_paint_radius_label->hide();
+	dock_shape_bar->hide();
+	dock_flip_h->hide();
+	dock_flip_v->hide();
+	dock_rotate_90->hide();
+	dock_tools_menu->hide();
 	switch (current_mode) {
 		case MODE_POINTS: {
 			action_buttons[ACTION_CREATE]->show();
 			action_buttons[ACTION_CREATE_INTERNAL]->show();
 			action_buttons[ACTION_REMOVE_INTERNAL]->show();
 			action_buttons[ACTION_EDIT_POINT]->show();
+			action_buttons[ACTION_TRANSFORM]->show();
+			action_buttons[ACTION_SHAPE]->show();
 			action_buttons[ACTION_MOVE]->show();
 			action_buttons[ACTION_ROTATE]->show();
 			action_buttons[ACTION_SCALE]->show();
+			dock_flip_h->show();
+			dock_flip_v->show();
+			dock_rotate_90->show();
+			dock_tools_menu->show();
 
 			if (node->get_polygon().is_empty()) {
-				_set_action(ACTION_CREATE);
+				_set_action(ACTION_SHAPE);
 			} else {
 				_set_action(ACTION_EDIT_POINT);
 			}
@@ -290,9 +612,14 @@ void Polygon2DEditor::_select_mode(int p_mode) {
 				_edit_menu_option(MENU_POLYGON_TO_UV);
 			}
 			action_buttons[ACTION_EDIT_POINT]->show();
+			action_buttons[ACTION_TRANSFORM]->show();
 			action_buttons[ACTION_MOVE]->show();
 			action_buttons[ACTION_ROTATE]->show();
 			action_buttons[ACTION_SCALE]->show();
+			dock_flip_h->show();
+			dock_flip_v->show();
+			dock_rotate_90->show();
+			dock_tools_menu->show();
 			_set_action(ACTION_EDIT_POINT);
 		} break;
 		case MODE_BONES: {
@@ -314,6 +641,9 @@ void Polygon2DEditor::_select_mode(int p_mode) {
 }
 
 void Polygon2DEditor::_edit_menu_option(int p_option) {
+	if (!node) {
+		return;
+	}
 	EditorUndoRedoManager *undo_redo = EditorUndoRedoManager::get_singleton();
 	switch (p_option) {
 		case MENU_POLYGON_TO_UV: {
@@ -356,6 +686,27 @@ void Polygon2DEditor::_edit_menu_option(int p_option) {
 }
 
 void Polygon2DEditor::_cancel_editing() {
+	if (!node) {
+		return;
+	}
+	if (dock_active_handle != HANDLE_NONE) {
+		if (current_mode == MODE_UV) {
+			node->set_uv(editing_points);
+		} else {
+			node->set_polygon(editing_points);
+		}
+		dock_active_handle = HANDLE_NONE;
+		dock_hud_text = String();
+		is_dragging = false;
+		return;
+	}
+	if (dock_drawing_shape) {
+		dock_drawing_shape = false;
+		dock_shape_preview_points.clear();
+		dock_hud_text = String();
+		is_dragging = false;
+		return;
+	}
 	if (is_creating) {
 		is_dragging = false;
 		is_creating = false;
@@ -439,10 +790,17 @@ void Polygon2DEditor::_set_action(int p_action) {
 	polygon_create.clear();
 	is_dragging = false;
 	is_creating = false;
+	dock_active_handle = HANDLE_NONE;
+	dock_drawing_shape = false;
+	dock_shape_preview_points.clear();
+	dock_hud_text = String();
 
 	selected_action = Action(p_action);
 	for (int i = 0; i < ACTION_MAX; i++) {
 		action_buttons[i]->set_pressed(p_action == i);
+	}
+	if (dock_shape_bar) {
+		dock_shape_bar->set_visible(node != nullptr && current_mode == MODE_POINTS && selected_action == ACTION_SHAPE);
 	}
 	canvas->queue_redraw();
 }
@@ -476,6 +834,37 @@ void Polygon2DEditor::_canvas_input(const Ref<InputEvent> &p_input) {
 				}
 
 				current_action = selected_action;
+				if (current_action == ACTION_TRANSFORM) {
+					if (!editing_points.is_empty()) {
+						const Rect2 bbox = _dock_compute_bbox(editing_points);
+						const TransformHandle hit = _dock_hit_test_handle(mb->get_position(), mtx, bbox);
+						if (hit != HANDLE_NONE) {
+							dock_active_handle = hit;
+							dock_pre_bbox = bbox;
+							dock_pre_pivot = bbox.get_center();
+							dock_pre_anchor = _dock_opposite_handle_local_pos(hit, bbox);
+							dock_drag_start_local = mtx.affine_inverse().xform(snap_point(mb->get_position()));
+							dock_drag_start_angle = (mtx.affine_inverse().xform(mb->get_position()) - dock_pre_pivot).angle();
+							dock_current_scale = Vector2(1.0, 1.0);
+							dock_hud_text = String();
+							canvas->queue_redraw();
+							return;
+						}
+					}
+					is_dragging = false;
+					return;
+				}
+				if (current_action == ACTION_SHAPE) {
+					const Vector2 lp = mtx.affine_inverse().xform(snap_point(mb->get_position()));
+					dock_drawing_shape = true;
+					dock_shape_start_local = lp;
+					dock_shape_end_local = lp;
+					dock_shape_preview_rect = Rect2(lp, Vector2());
+					dock_shape_preview_points.clear();
+					dock_hud_text = String();
+					canvas->queue_redraw();
+					return;
+				}
 				if (current_action == ACTION_CREATE) {
 					if (!is_creating) {
 						editing_points.clear();
@@ -771,6 +1160,37 @@ void Polygon2DEditor::_canvas_input(const Ref<InputEvent> &p_input) {
 					}
 				}
 			} else {
+				if (dock_active_handle != HANDLE_NONE) {
+					Vector<Vector2> cur_pts = (current_mode == MODE_UV) ? node->get_uv() : node->get_polygon();
+					if (cur_pts != editing_points) {
+						if (current_mode != MODE_UV && dock_active_handle >= HANDLE_TL && dock_active_handle <= HANDLE_L && (dock_current_scale.x * dock_current_scale.y) < 0.0) {
+							cur_pts.reverse();
+						}
+						const char *setter = (current_mode == MODE_UV) ? "set_uv" : "set_polygon";
+						undo_redo->create_action(TTR("Transform Polygon"));
+						undo_redo->add_do_method(node, setter, cur_pts);
+						undo_redo->add_undo_method(node, setter, editing_points);
+						undo_redo->add_do_method(CanvasItemEditor::get_singleton(), "update_viewport");
+						undo_redo->add_undo_method(CanvasItemEditor::get_singleton(), "update_viewport");
+						undo_redo->commit_action();
+					}
+					dock_active_handle = HANDLE_NONE;
+					dock_hud_text = String();
+					is_dragging = false;
+					canvas->queue_redraw();
+					return;
+				}
+				if (dock_drawing_shape) {
+					dock_drawing_shape = false;
+					is_dragging = false;
+					if (dock_shape_preview_points.size() >= 3) {
+						_dock_commit_shape(dock_shape_preview_points, TTR("Draw Polygon Shape"));
+					}
+					dock_shape_preview_points.clear();
+					dock_hud_text = String();
+					canvas->queue_redraw();
+					return;
+				}
 				if (is_dragging && !is_creating) {
 					if (current_mode == MODE_UV) {
 						undo_redo->create_action(TTR("Transform UV Map"));
@@ -850,6 +1270,109 @@ void Polygon2DEditor::_canvas_input(const Ref<InputEvent> &p_input) {
 			if (i == -1 && hovered_point >= 0) {
 				hovered_point = -1;
 				canvas->queue_redraw();
+			}
+		}
+		if (dock_active_handle != HANDLE_NONE && mm->get_button_mask().has_flag(MouseButtonMask::LEFT)) {
+			const Vector2 cur_local = mtx.affine_inverse().xform(snap_point(mm->get_position()));
+			const Vector2 raw_local = mtx.affine_inverse().xform(mm->get_position());
+			Vector<Vector2> new_pts = editing_points;
+
+			if (dock_active_handle == HANDLE_MOVE) {
+				Vector2 delta = cur_local - dock_drag_start_local;
+				if (mm->is_shift_pressed()) {
+					if (Math::abs(delta.x) > Math::abs(delta.y)) {
+						delta.y = 0.0;
+					} else {
+						delta.x = 0.0;
+					}
+				}
+				for (int i = 0; i < new_pts.size(); i++) {
+					new_pts.write[i] = editing_points[i] + delta;
+				}
+				dock_hud_text = vformat("d: %.1f, %.1f", delta.x, delta.y);
+			} else if (dock_active_handle == HANDLE_ROTATE) {
+				real_t angle = (raw_local - dock_pre_pivot).angle() - dock_drag_start_angle;
+				if (mm->is_shift_pressed()) {
+					angle = Math::snapped(angle, real_t(Math::deg_to_rad(15.0)));
+				}
+				const real_t cs = Math::cos(angle);
+				const real_t sn = Math::sin(angle);
+				for (int i = 0; i < new_pts.size(); i++) {
+					const Vector2 d = editing_points[i] - dock_pre_pivot;
+					new_pts.write[i] = dock_pre_pivot + Vector2(d.x * cs - d.y * sn, d.x * sn + d.y * cs);
+				}
+				dock_hud_text = vformat("%.1f deg", Math::rad_to_deg(angle));
+			} else {
+				const Vector2 pivot = mm->is_alt_pressed() ? dock_pre_pivot : dock_pre_anchor;
+				const Vector2 start_vec = _dock_handle_local_pos(dock_active_handle, dock_pre_bbox) - pivot;
+				const Vector2 cur_vec = cur_local - pivot;
+				Vector2 scale(1.0, 1.0);
+				const bool affect_x = (dock_active_handle == HANDLE_TL || dock_active_handle == HANDLE_TR || dock_active_handle == HANDLE_BR || dock_active_handle == HANDLE_BL || dock_active_handle == HANDLE_L || dock_active_handle == HANDLE_R);
+				const bool affect_y = (dock_active_handle == HANDLE_TL || dock_active_handle == HANDLE_TR || dock_active_handle == HANDLE_BR || dock_active_handle == HANDLE_BL || dock_active_handle == HANDLE_T || dock_active_handle == HANDLE_B);
+				if (affect_x && Math::abs(start_vec.x) > 1e-4) {
+					scale.x = cur_vec.x / start_vec.x;
+				}
+				if (affect_y && Math::abs(start_vec.y) > 1e-4) {
+					scale.y = cur_vec.y / start_vec.y;
+				}
+				if (mm->is_shift_pressed()) {
+					if (affect_x && affect_y) {
+						const real_t m = MAX(Math::abs(scale.x), Math::abs(scale.y));
+						scale.x = (scale.x < 0.0 ? -1.0 : 1.0) * m;
+						scale.y = (scale.y < 0.0 ? -1.0 : 1.0) * m;
+					} else if (affect_x) {
+						scale.y = Math::abs(scale.x);
+					} else if (affect_y) {
+						scale.x = Math::abs(scale.y);
+					}
+				}
+				dock_current_scale = scale;
+				for (int i = 0; i < new_pts.size(); i++) {
+					const Vector2 d = editing_points[i] - pivot;
+					new_pts.write[i] = pivot + Vector2(d.x * scale.x, d.y * scale.y);
+				}
+				const Vector2 new_sz = dock_pre_bbox.size * Vector2(Math::abs(scale.x), Math::abs(scale.y));
+				dock_hud_text = vformat("%.0f x %.0f (%.0f%%, %.0f%%)", new_sz.x, new_sz.y, scale.x * 100.0, scale.y * 100.0);
+			}
+			if (current_mode == MODE_UV) {
+				node->set_uv(new_pts);
+			} else {
+				node->set_polygon(new_pts);
+			}
+			canvas->queue_redraw();
+			CanvasItemEditor::get_singleton()->update_viewport();
+			return;
+		}
+		if (dock_drawing_shape) {
+			dock_shape_end_local = mtx.affine_inverse().xform(snap_point(mm->get_position()));
+			Vector2 p0 = dock_shape_start_local;
+			Vector2 p1 = dock_shape_end_local;
+			Vector2 d = p1 - p0;
+			if (mm->is_shift_pressed()) {
+				const real_t s = MAX(Math::abs(d.x), Math::abs(d.y));
+				d.x = (d.x < 0.0 ? -1.0 : 1.0) * s;
+				d.y = (d.y < 0.0 ? -1.0 : 1.0) * s;
+				p1 = p0 + d;
+			}
+			if (mm->is_alt_pressed()) {
+				dock_shape_preview_rect = Rect2(p0 - d, d * 2.0).abs();
+			} else {
+				dock_shape_preview_rect = Rect2(p0, p1 - p0).abs();
+			}
+			const ShapeType st = ShapeType(dock_shape_type->get_selected_id());
+			dock_shape_preview_points = generate_shape_points(st, dock_shape_preview_rect, int(dock_shape_sides->get_value()), real_t(dock_shape_param->get_value()));
+			dock_hud_text = vformat("%.0f x %.0f", dock_shape_preview_rect.size.x, dock_shape_preview_rect.size.y);
+			canvas->queue_redraw();
+			return;
+		}
+		if (selected_action == ACTION_TRANSFORM) {
+			const Vector<Vector2> pts = (current_mode == MODE_UV) ? node->get_uv() : node->get_polygon();
+			if (!pts.is_empty()) {
+				const TransformHandle nh = _dock_hit_test_handle(mm->get_position(), mtx, _dock_compute_bbox(pts));
+				if (nh != dock_hovered_handle) {
+					dock_hovered_handle = nh;
+					canvas->queue_redraw();
+				}
 			}
 		}
 		if (is_dragging) {
@@ -984,6 +1507,10 @@ void Polygon2DEditor::_canvas_input(const Ref<InputEvent> &p_input) {
 }
 
 void Polygon2DEditor::_update_available_modes() {
+	if (!node) {
+		_update_dock_controls_enabled();
+		return;
+	}
 	// Force point editing mode if there's no polygon yet.
 	if (node->get_polygon().is_empty()) {
 		if (current_mode != MODE_POINTS) {
@@ -1000,6 +1527,9 @@ void Polygon2DEditor::_update_available_modes() {
 }
 
 void Polygon2DEditor::_center_view() {
+	if (!node) {
+		return;
+	}
 	Size2 texture_size;
 	if (node->get_texture().is_valid()) {
 		texture_size = node->get_texture()->get_size();
@@ -1018,12 +1548,18 @@ void Polygon2DEditor::_center_view() {
 }
 
 void Polygon2DEditor::_pan_callback(Vector2 p_scroll_vec, Ref<InputEvent> p_event) {
+	if (!node) {
+		return;
+	}
 	hscroll->set_value_no_signal(hscroll->get_value() - p_scroll_vec.x / draw_zoom);
 	vscroll->set_value_no_signal(vscroll->get_value() - p_scroll_vec.y / draw_zoom);
 	_update_zoom_and_pan(false);
 }
 
 void Polygon2DEditor::_zoom_callback(float p_zoom_factor, Vector2 p_origin, Ref<InputEvent> p_event) {
+	if (!node) {
+		return;
+	}
 	zoom_widget->set_zoom(draw_zoom * p_zoom_factor);
 	draw_offset += p_origin / draw_zoom - p_origin / zoom_widget->get_zoom();
 	hscroll->set_value_no_signal(draw_offset.x);
@@ -1032,6 +1568,9 @@ void Polygon2DEditor::_zoom_callback(float p_zoom_factor, Vector2 p_origin, Ref<
 }
 
 void Polygon2DEditor::_update_zoom_and_pan(bool p_zoom_at_center) {
+	if (!node) {
+		return;
+	}
 	draw_offset = Vector2(hscroll->get_value(), vscroll->get_value());
 	real_t previous_zoom = draw_zoom;
 	draw_zoom = zoom_widget->get_zoom();
@@ -1085,7 +1624,22 @@ void Polygon2DEditor::_center_view_on_draw(bool p_enabled) {
 }
 
 void Polygon2DEditor::_canvas_draw() {
-	if (!polygon_edit->is_visible() || !_get_node()) {
+	if (!polygon_edit->is_visible()) {
+		return;
+	}
+	if (!node) {
+		preview_polygon->hide();
+		Ref<Font> font = get_theme_font(SNAME("font"), SNAME("Label"));
+		const int font_size = get_theme_font_size(SNAME("font_size"), SNAME("Label"));
+		const String msg = TTR("Select a Polygon2D node to edit here.\n(For CollisionPolygon2D, LightOccluder2D, and Line2D, use the 2D viewport toolbar.)");
+		const Size2 csz = canvas->get_size();
+		const PackedStringArray lines = msg.split("\n");
+		real_t y = csz.y * 0.5 - (lines.size() * font_size * 0.7);
+		for (int i = 0; i < lines.size(); i++) {
+			const Size2 lsz = font->get_string_size(lines[i], HORIZONTAL_ALIGNMENT_CENTER, -1, font_size);
+			canvas->draw_string(font, Vector2((csz.x - lsz.x) * 0.5, y), lines[i], HORIZONTAL_ALIGNMENT_LEFT, -1, font_size, Color(0.75, 0.78, 0.85, 0.75));
+			y += font_size * 1.45;
+		}
 		return;
 	}
 	if (center_view_on_draw) {
@@ -1099,6 +1653,14 @@ void Polygon2DEditor::_canvas_draw() {
 	Transform2D mtx;
 	mtx.columns[2] = -draw_offset * draw_zoom;
 	mtx.scale_basis(Vector2(draw_zoom, draw_zoom));
+
+	// Draw subtle origin axes so untextured / empty canvases are clearly oriented.
+	{
+		const Size2 s = canvas->get_size();
+		const Vector2 origin_s = mtx.xform(Vector2());
+		canvas->draw_line(Vector2(0, origin_s.y), Vector2(s.x, origin_s.y), Color(1.0, 0.35, 0.35, 0.35), Math::round(EDSCALE));
+		canvas->draw_line(Vector2(origin_s.x, 0), Vector2(origin_s.x, s.y), Color(0.35, 1.0, 0.35, 0.35), Math::round(EDSCALE));
+	}
 
 	// Draw texture as a background if editing uvs or no uv mapping exist.
 	if (current_mode == MODE_UV || selected_action == ACTION_CREATE || node->get_polygon().is_empty() || node->get_uv().size() != node->get_polygon().size()) {
@@ -1342,6 +1904,58 @@ void Polygon2DEditor::_canvas_draw() {
 		//draw paint circle
 		canvas->draw_circle(bone_paint_pos, bone_paint_radius->get_value() * EDSCALE, Color(1, 1, 1, 0.1));
 	}
+
+	if (selected_action == ACTION_TRANSFORM && !uvs.is_empty()) {
+		const Rect2 bbox = _dock_compute_bbox(uvs);
+		const Vector2 tl = mtx.xform(bbox.position);
+		const Vector2 tr = mtx.xform(Vector2(bbox.position.x + bbox.size.x, bbox.position.y));
+		const Vector2 br = mtx.xform(bbox.position + bbox.size);
+		const Vector2 bl = mtx.xform(Vector2(bbox.position.x, bbox.position.y + bbox.size.y));
+		const Vector2 center_s = mtx.xform(bbox.get_center());
+		const Color box_col(0.25, 0.78, 1.0, 0.95);
+		const float lw = Math::round(1.5 * EDSCALE);
+		canvas->draw_line(tl, tr, box_col, lw);
+		canvas->draw_line(tr, br, box_col, lw);
+		canvas->draw_line(br, bl, box_col, lw);
+		canvas->draw_line(bl, tl, box_col, lw);
+		const real_t ch = 5.0 * EDSCALE;
+		canvas->draw_line(center_s - Vector2(ch, 0), center_s + Vector2(ch, 0), Color(0.25, 0.78, 1.0, 0.75), 1.0);
+		canvas->draw_line(center_s - Vector2(0, ch), center_s + Vector2(0, ch), Color(0.25, 0.78, 1.0, 0.75), 1.0);
+
+		const Vector2 top_mid = (tl + tr) * 0.5;
+		const Vector2 rot_s = top_mid + Vector2(0, -28.0 * EDSCALE);
+		canvas->draw_line(top_mid, rot_s, box_col, lw);
+		const bool rot_active = (dock_active_handle == HANDLE_ROTATE || dock_hovered_handle == HANDLE_ROTATE);
+		canvas->draw_circle(rot_s, (rot_active ? 6.5 : 5.0) * EDSCALE, rot_active ? Color(1.0, 0.85, 0.3) : Color(1, 1, 1));
+		canvas->draw_arc(rot_s, (rot_active ? 6.5 : 5.0) * EDSCALE, 0, Math::TAU, 16, box_col, lw);
+
+		for (int h = HANDLE_TL; h <= HANDLE_L; h++) {
+			const Vector2 hp = mtx.xform(_dock_handle_local_pos(TransformHandle(h), bbox));
+			const bool ha = (dock_active_handle == h || dock_hovered_handle == h);
+			const real_t hs = (ha ? 5.5 : 4.2) * EDSCALE;
+			const Rect2 hr(hp - Vector2(hs, hs), Vector2(hs * 2, hs * 2));
+			canvas->draw_rect(hr, ha ? Color(1.0, 0.85, 0.3) : Color(1, 1, 1), true);
+			canvas->draw_rect(hr, box_col, false, lw);
+		}
+		if (!dock_hud_text.is_empty()) {
+			_dock_draw_hud(br + Vector2(10, 10) * EDSCALE, dock_hud_text);
+		}
+	}
+
+	if (selected_action == ACTION_SHAPE && dock_drawing_shape && dock_shape_preview_points.size() >= 2) {
+		Vector<Vector2> screen_pts;
+		screen_pts.resize(dock_shape_preview_points.size());
+		for (int i = 0; i < dock_shape_preview_points.size(); i++) {
+			screen_pts.write[i] = mtx.xform(dock_shape_preview_points[i]);
+		}
+		if (screen_pts.size() >= 3) {
+			canvas->draw_colored_polygon(screen_pts, Color(0.25, 0.78, 1.0, 0.18));
+		}
+		for (int i = 0; i < screen_pts.size(); i++) {
+			canvas->draw_line(screen_pts[i], screen_pts[(i + 1) % screen_pts.size()], Color(0.25, 0.78, 1.0, 0.95), Math::round(2 * EDSCALE));
+		}
+		_dock_draw_hud(mtx.xform(dock_shape_preview_rect.position + dock_shape_preview_rect.size) + Vector2(10, 10) * EDSCALE, dock_hud_text);
+	}
 }
 
 void Polygon2DEditor::_bind_methods() {
@@ -1415,6 +2029,10 @@ Polygon2DEditor::Polygon2DEditor() {
 	Key key = OS::prefer_meta_over_ctrl() ? Key::META : Key::CTRL;
 	// TRANSLATORS: %s is Control or Command key name.
 	action_buttons[ACTION_EDIT_POINT]->set_tooltip_text(TTR("Move Points") + "\n" + vformat(TTR("%s: Rotate"), find_keycode_name(key)) + "\n" + TTR("Shift: Move All") + "\n" + vformat(TTR("%s + Shift: Scale"), find_keycode_name(key)));
+	action_buttons[ACTION_TRANSFORM]->set_text(TTRC("Box"));
+	action_buttons[ACTION_TRANSFORM]->set_tooltip_text(TTRC("Bounding-box Transform (Scale, Rotate, Move).\nShift: Uniform / 15 deg Snap, Alt: From Center."));
+	action_buttons[ACTION_SHAPE]->set_text(TTRC("Shape"));
+	action_buttons[ACTION_SHAPE]->set_tooltip_text(TTRC("Draw primitive shapes.\nDrag on canvas (Shift=1:1, Alt=From Center)."));
 	action_buttons[ACTION_MOVE]->set_tooltip_text(TTR("Move Polygon"));
 	action_buttons[ACTION_ROTATE]->set_tooltip_text(TTR("Rotate Polygon"));
 	action_buttons[ACTION_SCALE]->set_tooltip_text(TTR("Scale Polygon"));
@@ -1427,6 +2045,8 @@ Polygon2DEditor::Polygon2DEditor() {
 	action_buttons[ACTION_CREATE_INTERNAL]->set_accessibility_name(TTRC("Create Internal Vertex"));
 	action_buttons[ACTION_REMOVE_INTERNAL]->set_accessibility_name(TTRC("Remove Internal Vertex"));
 	action_buttons[ACTION_EDIT_POINT]->set_accessibility_name(TTRC("Move Points"));
+	action_buttons[ACTION_TRANSFORM]->set_accessibility_name(TTRC("Transform Box"));
+	action_buttons[ACTION_SHAPE]->set_accessibility_name(TTRC("Draw Shape"));
 	action_buttons[ACTION_MOVE]->set_accessibility_name(TTRC("Move Polygon"));
 	action_buttons[ACTION_ROTATE]->set_accessibility_name(TTRC("Rotate Polygon"));
 	action_buttons[ACTION_SCALE]->set_accessibility_name(TTRC("Scale Polygon"));
@@ -1455,6 +2075,80 @@ Polygon2DEditor::Polygon2DEditor() {
 	bone_paint_radius->set_step(1);
 	bone_paint_radius->set_value(32);
 	bone_paint_radius->set_accessibility_name(TTRC("Radius:"));
+
+	dock_flip_h = memnew(Button);
+	dock_flip_h->set_theme_type_variation(SceneStringName(FlatButton));
+	dock_flip_h->set_tooltip_text(TTRC("Flip Horizontal."));
+	dock_flip_h->connect(SceneStringName(pressed), callable_mp(this, &Polygon2DEditor::_dock_apply_flip).bind(true));
+	toolbar->add_child(dock_flip_h);
+
+	dock_flip_v = memnew(Button);
+	dock_flip_v->set_theme_type_variation(SceneStringName(FlatButton));
+	dock_flip_v->set_tooltip_text(TTRC("Flip Vertical."));
+	dock_flip_v->connect(SceneStringName(pressed), callable_mp(this, &Polygon2DEditor::_dock_apply_flip).bind(false));
+	toolbar->add_child(dock_flip_v);
+
+	dock_rotate_90 = memnew(Button);
+	dock_rotate_90->set_theme_type_variation(SceneStringName(FlatButton));
+	dock_rotate_90->set_tooltip_text(TTRC("Rotate 90 Degrees CW."));
+	dock_rotate_90->connect(SceneStringName(pressed), callable_mp(this, &Polygon2DEditor::_dock_apply_rotate_90));
+	toolbar->add_child(dock_rotate_90);
+
+	dock_tools_menu = memnew(MenuButton);
+	dock_tools_menu->set_text(TTRC("Tools"));
+	dock_tools_menu->set_flat(true);
+	toolbar->add_child(dock_tools_menu);
+
+	PopupMenu *dtp = dock_tools_menu->get_popup();
+	dtp->add_item(TTRC("Subdivide Edges"), DOCK_TOOL_SUBDIVIDE);
+	dtp->add_item(TTRC("Smooth Vertices"), DOCK_TOOL_SMOOTH);
+	dtp->add_item(TTRC("Reverse Winding"), DOCK_TOOL_REVERSE_WINDING);
+	dtp->add_item(TTRC("Center on Origin"), DOCK_TOOL_CENTER_ORIGIN);
+	dtp->add_separator();
+	dock_tools_shapes_popup = memnew(PopupMenu);
+	dock_tools_shapes_popup->add_item(TTRC("Rectangle"), DOCK_TOOL_INSERT_SHAPE_BASE + SHAPE_RECTANGLE);
+	dock_tools_shapes_popup->add_item(TTRC("Rounded Rect"), DOCK_TOOL_INSERT_SHAPE_BASE + SHAPE_ROUNDED_RECT);
+	dock_tools_shapes_popup->add_item(TTRC("Ellipse"), DOCK_TOOL_INSERT_SHAPE_BASE + SHAPE_ELLIPSE);
+	dock_tools_shapes_popup->add_item(TTRC("Regular Polygon"), DOCK_TOOL_INSERT_SHAPE_BASE + SHAPE_REGULAR_POLYGON);
+	dock_tools_shapes_popup->add_item(TTRC("Star"), DOCK_TOOL_INSERT_SHAPE_BASE + SHAPE_STAR);
+	dock_tools_shapes_popup->add_item(TTRC("Capsule"), DOCK_TOOL_INSERT_SHAPE_BASE + SHAPE_CAPSULE);
+	dock_tools_shapes_popup->add_item(TTRC("Arrow"), DOCK_TOOL_INSERT_SHAPE_BASE + SHAPE_ARROW);
+	dock_tools_shapes_popup->connect(SceneStringName(id_pressed), callable_mp(this, &Polygon2DEditor::_dock_apply_tool_option));
+	dtp->add_submenu_node_item(TTRC("Insert Shape"), dock_tools_shapes_popup);
+	dtp->connect(SceneStringName(id_pressed), callable_mp(this, &Polygon2DEditor::_dock_apply_tool_option));
+
+	dock_shape_bar = memnew(HBoxContainer);
+	dock_shape_bar->add_theme_constant_override("separation", Math::round(4 * EDSCALE));
+	dock_shape_bar->hide();
+	toolbar->add_child(dock_shape_bar);
+	dock_shape_bar->add_child(memnew(VSeparator));
+
+	dock_shape_type = memnew(OptionButton);
+	dock_shape_type->add_item(TTRC("Rect"), SHAPE_RECTANGLE);
+	dock_shape_type->add_item(TTRC("Round Rect"), SHAPE_ROUNDED_RECT);
+	dock_shape_type->add_item(TTRC("Ellipse"), SHAPE_ELLIPSE);
+	dock_shape_type->add_item(TTRC("Polygon"), SHAPE_REGULAR_POLYGON);
+	dock_shape_type->add_item(TTRC("Star"), SHAPE_STAR);
+	dock_shape_type->add_item(TTRC("Capsule"), SHAPE_CAPSULE);
+	dock_shape_type->add_item(TTRC("Arrow"), SHAPE_ARROW);
+	dock_shape_type->connect(SceneStringName(item_selected), callable_mp(this, &Polygon2DEditor::_update_dock_shape_controls).unbind(1));
+	dock_shape_bar->add_child(dock_shape_type);
+
+	dock_shape_sides = memnew(SpinBox);
+	dock_shape_sides->set_min(3);
+	dock_shape_sides->set_max(64);
+	dock_shape_sides->set_step(1);
+	dock_shape_sides->set_value(6);
+	dock_shape_sides->set_custom_minimum_size(Size2(58 * EDSCALE, 0));
+	dock_shape_bar->add_child(dock_shape_sides);
+
+	dock_shape_param = memnew(SpinBox);
+	dock_shape_param->set_min(0.05);
+	dock_shape_param->set_max(0.95);
+	dock_shape_param->set_step(0.05);
+	dock_shape_param->set_value(0.25);
+	dock_shape_param->set_custom_minimum_size(Size2(64 * EDSCALE, 0));
+	dock_shape_bar->add_child(dock_shape_param);
 
 	HSplitContainer *uv_main_hsc = memnew(HSplitContainer);
 	edit_vbox->add_child(uv_main_hsc);
@@ -1598,6 +2292,8 @@ Polygon2DEditor::Polygon2DEditor() {
 
 	error = memnew(AcceptDialog);
 	add_child(error);
+
+	_update_dock_controls_enabled();
 }
 
 Polygon2DEditorPlugin::Polygon2DEditorPlugin() :

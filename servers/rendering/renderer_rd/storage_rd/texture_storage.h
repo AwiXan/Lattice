@@ -349,6 +349,11 @@ private:
 		float distance_fade_begin = 40.0;
 		float distance_fade_length = 10.0;
 		float normal_fade = 0.0;
+		RSE::DecalORMBlendMode ao_blend_mode = RSE::DECAL_ORM_BLEND_MIX;
+		RSE::DecalORMBlendMode roughness_blend_mode = RSE::DECAL_ORM_BLEND_MIX;
+		RSE::DecalORMBlendMode metallic_blend_mode = RSE::DECAL_ORM_BLEND_MIX;
+		bool target_filter_enabled = false;
+		LocalVector<uint32_t> target_instance_ids;
 
 		Dependency dependency;
 	};
@@ -385,6 +390,7 @@ private:
 		float normal_xform[12];
 		float normal[3];
 		float normal_fade;
+		uint32_t target_ids[32];
 	};
 
 	struct DecalInstanceSort {
@@ -754,6 +760,8 @@ public:
 	virtual void decal_set_distance_fade(RID p_decal, bool p_enabled, float p_begin, float p_length) override;
 	virtual void decal_set_fade(RID p_decal, float p_above, float p_below) override;
 	virtual void decal_set_normal_fade(RID p_decal, float p_fade) override;
+	virtual void decal_set_orm_blend_modes(RID p_decal, RSE::DecalORMBlendMode p_ao_mode, RSE::DecalORMBlendMode p_roughness_mode, RSE::DecalORMBlendMode p_metallic_mode) override;
+	virtual void decal_set_target_instances(RID p_decal, bool p_enabled, const Vector<RID> &p_instances) override;
 
 	void decal_atlas_mark_dirty_on_texture(RID p_texture);
 	void decal_atlas_mark_draw_on_texture(RID p_texture);

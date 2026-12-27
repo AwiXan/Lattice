@@ -375,9 +375,15 @@ pub type FnVariantGetPtrBuiltinMethod = unsafe extern "C" fn(
     p_method: GDExtensionConstStringNamePtr,
     p_hash: GDExtensionInt,
 ) -> Option<FnVariantPtrBuiltinMethod>;
+pub type FnPackedByteIndex = unsafe extern "C" fn(p_self: GDExtensionTypePtr, p_index: GDExtensionInt) -> *mut u8;
 pub type FnPackedByteIndexConst = unsafe extern "C" fn(p_self: GDExtensionConstTypePtr, p_index: GDExtensionInt) -> *const u8;
+pub type FnPackedInt32Index = unsafe extern "C" fn(p_self: GDExtensionTypePtr, p_index: GDExtensionInt) -> *mut i32;
 pub type FnPackedInt32IndexConst = unsafe extern "C" fn(p_self: GDExtensionConstTypePtr, p_index: GDExtensionInt) -> *const i32;
+pub type FnPackedFloat32Index = unsafe extern "C" fn(p_self: GDExtensionTypePtr, p_index: GDExtensionInt) -> *mut f32;
 pub type FnPackedFloat32IndexConst = unsafe extern "C" fn(p_self: GDExtensionConstTypePtr, p_index: GDExtensionInt) -> *const f32;
+pub type FnPackedVector2Index = unsafe extern "C" fn(p_self: GDExtensionTypePtr, p_index: GDExtensionInt) -> *mut [f32; 2];
+pub type FnPackedVector2IndexConst = unsafe extern "C" fn(p_self: GDExtensionConstTypePtr, p_index: GDExtensionInt) -> *const [f32; 2];
+pub type FnPackedVector3Index = unsafe extern "C" fn(p_self: GDExtensionTypePtr, p_index: GDExtensionInt) -> *mut [f32; 3];
 pub type FnPackedVector3IndexConst = unsafe extern "C" fn(p_self: GDExtensionConstTypePtr, p_index: GDExtensionInt) -> *const [f32; 3];
 pub type FnVariantFromTypeCtor = unsafe extern "C" fn(r_dest: *mut c_void, p_src: *const c_void);
 pub type FnVariantToTypeCtor = unsafe extern "C" fn(r_dest: *mut c_void, p_src: *mut c_void);
@@ -526,15 +532,28 @@ pub static DICTIONARY_GET_INTERNAL_PTR: AtomicPtr<()> = AtomicPtr::new(std::ptr:
 pub static PACKED_BYTE_GET_INTERNAL_PTR: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
 pub static PACKED_INT32_GET_INTERNAL_PTR: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
 pub static PACKED_FLOAT32_GET_INTERNAL_PTR: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
+pub static PACKED_VECTOR2_GET_INTERNAL_PTR: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
 pub static PACKED_VECTOR3_GET_INTERNAL_PTR: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
+pub static PACKED_BYTE_OPERATOR_INDEX: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
+pub static PACKED_INT32_OPERATOR_INDEX: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
+pub static PACKED_FLOAT32_OPERATOR_INDEX: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
+pub static PACKED_VECTOR2_OPERATOR_INDEX: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
+pub static PACKED_VECTOR3_OPERATOR_INDEX: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
 pub static PACKED_BYTE_OPERATOR_INDEX_CONST: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
 pub static PACKED_INT32_OPERATOR_INDEX_CONST: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
 pub static PACKED_FLOAT32_OPERATOR_INDEX_CONST: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
+pub static PACKED_VECTOR2_OPERATOR_INDEX_CONST: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
 pub static PACKED_VECTOR3_OPERATOR_INDEX_CONST: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
 pub static PACKED_BYTE_SIZE_METHOD: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
 pub static PACKED_INT32_SIZE_METHOD: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
 pub static PACKED_FLOAT32_SIZE_METHOD: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
+pub static PACKED_VECTOR2_SIZE_METHOD: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
 pub static PACKED_VECTOR3_SIZE_METHOD: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
+pub static PACKED_BYTE_RESIZE_METHOD: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
+pub static PACKED_INT32_RESIZE_METHOD: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
+pub static PACKED_FLOAT32_RESIZE_METHOD: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
+pub static PACKED_VECTOR2_RESIZE_METHOD: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
+pub static PACKED_VECTOR3_RESIZE_METHOD: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
 pub static VARIANT_NEW_COPY: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
 pub static VARIANT_DESTROY: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
 pub static VARIANT_NEW_NIL: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
@@ -754,6 +773,10 @@ pub static METHOD_NODE3D_SET_ROTATION: AtomicPtr<()> = AtomicPtr::new(std::ptr::
 pub static METHOD_NODE3D_GET_ROTATION_DEGREES: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
 pub static METHOD_NODE3D_SET_ROTATION_DEGREES: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
 pub static METHOD_NODE3D_SET_SCALE: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
+pub static METHOD_NODE3D_IS_VISIBLE_IN_TREE: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
+pub static METHOD_NODE3D_IS_VISIBLE: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
+pub static METHOD_NODE3D_SET_VISIBLE: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
+pub static METHOD_RIGIDBODY_IS_SLEEPING: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
 
 pub static METHOD_STATE_GET_CONTACT_COUNT: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
 pub static METHOD_STATE_GET_CONTACT_LOCAL_SHAPE: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
@@ -5707,6 +5730,11 @@ pub unsafe fn packed_float32_array_size(p_self: GDExtensionConstTypePtr) -> usiz
 }
 
 #[inline(always)]
+pub unsafe fn packed_vector2_array_size(p_self: GDExtensionConstTypePtr) -> usize {
+    packed_array_size_via_method(&PACKED_VECTOR2_SIZE_METHOD, p_self)
+}
+
+#[inline(always)]
 pub unsafe fn packed_vector3_array_size(p_self: GDExtensionConstTypePtr) -> usize {
     packed_array_size_via_method(&PACKED_VECTOR3_SIZE_METHOD, p_self)
 }
@@ -5759,6 +5787,22 @@ pub unsafe fn packed_float32_array_as_slice<'a>(p_self: GDExtensionConstTypePtr)
     if data.is_null() { &[] } else { std::slice::from_raw_parts(data, len) }
 }
 
+/// Zero-copy slice over a `PackedVector2Array` passed via `ptrcall` (`GDExtensionConstTypePtr`).
+#[inline]
+pub unsafe fn packed_vector2_array_as_slice<'a>(p_self: GDExtensionConstTypePtr) -> &'a [[f32; 2]] {
+    let len = packed_vector2_array_size(p_self);
+    if len == 0 {
+        return &[];
+    }
+    let idx_ptr = PACKED_VECTOR2_OPERATOR_INDEX_CONST.load(Ordering::Relaxed);
+    if idx_ptr.is_null() {
+        return &[];
+    }
+    let idx_fn: FnPackedVector2IndexConst = std::mem::transmute(idx_ptr);
+    let data = idx_fn(p_self, 0);
+    if data.is_null() { &[] } else { std::slice::from_raw_parts(data, len) }
+}
+
 /// Zero-copy slice over a `PackedVector3Array` passed via `ptrcall` (`GDExtensionConstTypePtr`).
 #[inline]
 pub unsafe fn packed_vector3_array_as_slice<'a>(p_self: GDExtensionConstTypePtr) -> &'a [[f32; 3]] {
@@ -5773,6 +5817,127 @@ pub unsafe fn packed_vector3_array_as_slice<'a>(p_self: GDExtensionConstTypePtr)
     let idx_fn: FnPackedVector3IndexConst = std::mem::transmute(idx_ptr);
     let data = idx_fn(p_self, 0);
     if data.is_null() { &[] } else { std::slice::from_raw_parts(data, len) }
+}
+
+#[inline(always)]
+unsafe fn packed_array_resize_via_method(
+    resize_slot: &AtomicPtr<()>,
+    p_self: GDExtensionTypePtr,
+    new_len: usize,
+) -> bool {
+    if p_self.is_null() {
+        return false;
+    }
+    let fn_ptr = resize_slot.load(Ordering::Relaxed);
+    if fn_ptr.is_null() {
+        return false;
+    }
+    let resize_fn: FnVariantPtrBuiltinMethod = std::mem::transmute(fn_ptr);
+    let len_i64: i64 = new_len as i64;
+    let args = [&len_i64 as *const i64 as GDExtensionConstTypePtr];
+    let mut err: i64 = 0;
+    resize_fn(
+        p_self,
+        args.as_ptr(),
+        &mut err as *mut i64 as GDExtensionTypePtr,
+        1,
+    );
+    err == 0
+}
+
+#[inline]
+pub unsafe fn packed_byte_array_write_slice(p_self: GDExtensionTypePtr, data: &[u8]) {
+    if p_self.is_null() || !packed_array_resize_via_method(&PACKED_BYTE_RESIZE_METHOD, p_self, data.len()) {
+        return;
+    }
+    if data.is_empty() {
+        return;
+    }
+    let idx_ptr = PACKED_BYTE_OPERATOR_INDEX.load(Ordering::Relaxed);
+    if idx_ptr.is_null() {
+        return;
+    }
+    let idx_fn: FnPackedByteIndex = std::mem::transmute(idx_ptr);
+    let dst = idx_fn(p_self, 0);
+    if !dst.is_null() {
+        std::ptr::copy_nonoverlapping(data.as_ptr(), dst, data.len());
+    }
+}
+
+#[inline]
+pub unsafe fn packed_int32_array_write_slice(p_self: GDExtensionTypePtr, data: &[i32]) {
+    if p_self.is_null() || !packed_array_resize_via_method(&PACKED_INT32_RESIZE_METHOD, p_self, data.len()) {
+        return;
+    }
+    if data.is_empty() {
+        return;
+    }
+    let idx_ptr = PACKED_INT32_OPERATOR_INDEX.load(Ordering::Relaxed);
+    if idx_ptr.is_null() {
+        return;
+    }
+    let idx_fn: FnPackedInt32Index = std::mem::transmute(idx_ptr);
+    let dst = idx_fn(p_self, 0);
+    if !dst.is_null() {
+        std::ptr::copy_nonoverlapping(data.as_ptr(), dst, data.len());
+    }
+}
+
+#[inline]
+pub unsafe fn packed_float32_array_write_slice(p_self: GDExtensionTypePtr, data: &[f32]) {
+    if p_self.is_null() || !packed_array_resize_via_method(&PACKED_FLOAT32_RESIZE_METHOD, p_self, data.len()) {
+        return;
+    }
+    if data.is_empty() {
+        return;
+    }
+    let idx_ptr = PACKED_FLOAT32_OPERATOR_INDEX.load(Ordering::Relaxed);
+    if idx_ptr.is_null() {
+        return;
+    }
+    let idx_fn: FnPackedFloat32Index = std::mem::transmute(idx_ptr);
+    let dst = idx_fn(p_self, 0);
+    if !dst.is_null() {
+        std::ptr::copy_nonoverlapping(data.as_ptr(), dst, data.len());
+    }
+}
+
+#[inline]
+pub unsafe fn packed_vector2_array_write_slice(p_self: GDExtensionTypePtr, data: &[[f32; 2]]) {
+    if p_self.is_null() || !packed_array_resize_via_method(&PACKED_VECTOR2_RESIZE_METHOD, p_self, data.len()) {
+        return;
+    }
+    if data.is_empty() {
+        return;
+    }
+    let idx_ptr = PACKED_VECTOR2_OPERATOR_INDEX.load(Ordering::Relaxed);
+    if idx_ptr.is_null() {
+        return;
+    }
+    let idx_fn: FnPackedVector2Index = std::mem::transmute(idx_ptr);
+    let dst = idx_fn(p_self, 0);
+    if !dst.is_null() {
+        std::ptr::copy_nonoverlapping(data.as_ptr(), dst, data.len());
+    }
+}
+
+#[inline]
+pub unsafe fn packed_vector3_array_write_slice(p_self: GDExtensionTypePtr, data: &[[f32; 3]]) {
+    if p_self.is_null() || !packed_array_resize_via_method(&PACKED_VECTOR3_RESIZE_METHOD, p_self, data.len()) {
+        return;
+    }
+    if data.is_empty() {
+        return;
+    }
+    let idx_ptr = PACKED_VECTOR3_OPERATOR_INDEX.load(Ordering::Relaxed);
+    if idx_ptr.is_null() {
+        return;
+    }
+    let idx_fn: FnPackedVector3Index = std::mem::transmute(idx_ptr);
+    let dst = idx_fn(p_self, 0);
+    if !dst.is_null() {
+        std::ptr::copy_nonoverlapping(data.as_ptr(), dst, data.len());
+    }
 }
 
 #[inline(always)]
@@ -5813,11 +5978,76 @@ pub unsafe fn variant_packed_float32_array_as_slice<'a>(var: GDExtensionConstVar
     packed_float32_array_as_slice(p)
 }
 
+/// Zero-copy slice over a `PackedVector2Array` stored inside a Godot `Variant`.
+#[inline]
+pub unsafe fn variant_packed_vector2_array_as_slice<'a>(var: GDExtensionConstVariantPtr) -> &'a [[f32; 2]] {
+    let p = variant_internal_packed_ptr(var, GDEXTENSION_VARIANT_TYPE_PACKED_VECTOR2_ARRAY, &PACKED_VECTOR2_GET_INTERNAL_PTR);
+    packed_vector2_array_as_slice(p)
+}
+
 /// Zero-copy slice over a `PackedVector3Array` stored inside a Godot `Variant`.
 #[inline]
 pub unsafe fn variant_packed_vector3_array_as_slice<'a>(var: GDExtensionConstVariantPtr) -> &'a [[f32; 3]] {
     let p = variant_internal_packed_ptr(var, GDEXTENSION_VARIANT_TYPE_PACKED_VECTOR3_ARRAY, &PACKED_VECTOR3_GET_INTERNAL_PTR);
     packed_vector3_array_as_slice(p)
+}
+
+#[inline(always)]
+unsafe fn construct_empty_variant(r_dest: GDExtensionVariantPtr, vtype: u32) -> bool {
+    let construct_ptr = VARIANT_CONSTRUCT.load(Ordering::Relaxed);
+    if construct_ptr.is_null() || r_dest.is_null() {
+        variant_new_nil(r_dest);
+        return false;
+    }
+    let construct: FnVariantConstruct = std::mem::transmute(construct_ptr);
+    let mut err = GDExtensionCallError { error: 0, argument: 0, expected: 0 };
+    construct(vtype, r_dest, std::ptr::null(), 0, &mut err);
+    err.error == 0
+}
+
+#[inline]
+pub unsafe fn variant_from_packed_byte_array(r_dest: GDExtensionVariantPtr, data: &[u8]) {
+    if !construct_empty_variant(r_dest, GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY) || data.is_empty() {
+        return;
+    }
+    let p = variant_internal_packed_ptr(r_dest as GDExtensionConstVariantPtr, GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY, &PACKED_BYTE_GET_INTERNAL_PTR) as GDExtensionTypePtr;
+    packed_byte_array_write_slice(p, data);
+}
+
+#[inline]
+pub unsafe fn variant_from_packed_int32_array(r_dest: GDExtensionVariantPtr, data: &[i32]) {
+    if !construct_empty_variant(r_dest, GDEXTENSION_VARIANT_TYPE_PACKED_INT32_ARRAY) || data.is_empty() {
+        return;
+    }
+    let p = variant_internal_packed_ptr(r_dest as GDExtensionConstVariantPtr, GDEXTENSION_VARIANT_TYPE_PACKED_INT32_ARRAY, &PACKED_INT32_GET_INTERNAL_PTR) as GDExtensionTypePtr;
+    packed_int32_array_write_slice(p, data);
+}
+
+#[inline]
+pub unsafe fn variant_from_packed_float32_array(r_dest: GDExtensionVariantPtr, data: &[f32]) {
+    if !construct_empty_variant(r_dest, GDEXTENSION_VARIANT_TYPE_PACKED_FLOAT32_ARRAY) || data.is_empty() {
+        return;
+    }
+    let p = variant_internal_packed_ptr(r_dest as GDExtensionConstVariantPtr, GDEXTENSION_VARIANT_TYPE_PACKED_FLOAT32_ARRAY, &PACKED_FLOAT32_GET_INTERNAL_PTR) as GDExtensionTypePtr;
+    packed_float32_array_write_slice(p, data);
+}
+
+#[inline]
+pub unsafe fn variant_from_packed_vector2_array(r_dest: GDExtensionVariantPtr, data: &[[f32; 2]]) {
+    if !construct_empty_variant(r_dest, GDEXTENSION_VARIANT_TYPE_PACKED_VECTOR2_ARRAY) || data.is_empty() {
+        return;
+    }
+    let p = variant_internal_packed_ptr(r_dest as GDExtensionConstVariantPtr, GDEXTENSION_VARIANT_TYPE_PACKED_VECTOR2_ARRAY, &PACKED_VECTOR2_GET_INTERNAL_PTR) as GDExtensionTypePtr;
+    packed_vector2_array_write_slice(p, data);
+}
+
+#[inline]
+pub unsafe fn variant_from_packed_vector3_array(r_dest: GDExtensionVariantPtr, data: &[[f32; 3]]) {
+    if !construct_empty_variant(r_dest, GDEXTENSION_VARIANT_TYPE_PACKED_VECTOR3_ARRAY) || data.is_empty() {
+        return;
+    }
+    let p = variant_internal_packed_ptr(r_dest as GDExtensionConstVariantPtr, GDEXTENSION_VARIANT_TYPE_PACKED_VECTOR3_ARRAY, &PACKED_VECTOR3_GET_INTERNAL_PTR) as GDExtensionTypePtr;
+    packed_vector3_array_write_slice(p, data);
 }
 
 pub unsafe fn variant_from_transform3d(r_dest: GDExtensionVariantPtr, trans: &[f32; 12]) {
@@ -6223,6 +6453,96 @@ unsafe fn load_method_bind(
     slot.store(mb as *mut (), Ordering::Release);
 }
 
+unsafe fn try_load_method_bind(
+    get_mb_fn: FnClassdbGetMethodBind,
+    class_name: &str,
+    class_sn: GDExtensionConstStringNamePtr,
+    method_name: &str,
+    default_hash: i64,
+    slot: &AtomicPtr<()>,
+) {
+    let mut hash = default_hash;
+    if let Ok(guard) = METHOD_BIND_HASH_OVERRIDES.read() {
+        if let Some(overrides) = *guard {
+            for &(cls, m, h) in overrides {
+                if cls == class_name && m == method_name {
+                    hash = h;
+                    break;
+                }
+            }
+        }
+    }
+    let method_sn = get_cached_string_name(method_name);
+    let mb = get_mb_fn(class_sn, method_sn, hash);
+    if !mb.is_null() {
+        slot.store(mb as *mut (), Ordering::Release);
+    }
+}
+
+pub unsafe fn node3d_is_visible_in_tree(obj: GDExtensionObjectPtr) -> bool {
+    if obj.is_null() {
+        return false;
+    }
+    let mb = METHOD_NODE3D_IS_VISIBLE_IN_TREE.load(Ordering::Relaxed);
+    let ptrcall = OBJECT_METHOD_BIND_PTRCALL.load(Ordering::Relaxed);
+    if !mb.is_null() && !ptrcall.is_null() {
+        let ptrcall_fn: FnObjectMethodBindPtrcall = std::mem::transmute(ptrcall);
+        let mut ret: u8 = 0;
+        ptrcall_fn(mb as *mut c_void, obj, std::ptr::null(), &mut ret as *mut u8 as *mut c_void);
+        return ret != 0;
+    }
+    call_object_method_ret_bool(obj, "is_visible_in_tree")
+}
+
+pub unsafe fn node3d_is_visible(obj: GDExtensionObjectPtr) -> bool {
+    if obj.is_null() {
+        return false;
+    }
+    let mb = METHOD_NODE3D_IS_VISIBLE.load(Ordering::Relaxed);
+    let ptrcall = OBJECT_METHOD_BIND_PTRCALL.load(Ordering::Relaxed);
+    if !mb.is_null() && !ptrcall.is_null() {
+        let ptrcall_fn: FnObjectMethodBindPtrcall = std::mem::transmute(ptrcall);
+        let mut ret: u8 = 0;
+        ptrcall_fn(mb as *mut c_void, obj, std::ptr::null(), &mut ret as *mut u8 as *mut c_void);
+        return ret != 0;
+    }
+    call_object_method_ret_bool(obj, "is_visible")
+}
+
+pub unsafe fn node3d_set_visible(obj: GDExtensionObjectPtr, visible: bool) {
+    if obj.is_null() {
+        return;
+    }
+    let mb = METHOD_NODE3D_SET_VISIBLE.load(Ordering::Relaxed);
+    let ptrcall = OBJECT_METHOD_BIND_PTRCALL.load(Ordering::Relaxed);
+    if !mb.is_null() && !ptrcall.is_null() {
+        let ptrcall_fn: FnObjectMethodBindPtrcall = std::mem::transmute(ptrcall);
+        let val: u8 = if visible { 1 } else { 0 };
+        let args = [&val as *const u8 as *const c_void];
+        ptrcall_fn(mb as *mut c_void, obj, args.as_ptr(), std::ptr::null_mut());
+        return;
+    }
+    let mut var = VariantBuffer::zeroed();
+    variant_from_bool(var.data.as_mut_ptr() as *mut c_void, visible);
+    let args = [var.data.as_ptr() as GDExtensionConstVariantPtr];
+    call_object_method_void(obj, "set_visible", &args);
+}
+
+pub unsafe fn rigidbody3d_is_sleeping(obj: GDExtensionObjectPtr) -> bool {
+    if obj.is_null() {
+        return false;
+    }
+    let mb = METHOD_RIGIDBODY_IS_SLEEPING.load(Ordering::Relaxed);
+    let ptrcall = OBJECT_METHOD_BIND_PTRCALL.load(Ordering::Relaxed);
+    if !mb.is_null() && !ptrcall.is_null() {
+        let ptrcall_fn: FnObjectMethodBindPtrcall = std::mem::transmute(ptrcall);
+        let mut ret: u8 = 0;
+        ptrcall_fn(mb as *mut c_void, obj, std::ptr::null(), &mut ret as *mut u8 as *mut c_void);
+        return ret != 0;
+    }
+    call_object_method_ret_bool(obj, "is_sleeping")
+}
+
 unsafe fn init_node_method_binds() {
     let get_method_bind_ptr = CLASSDB_GET_METHOD_BIND.load(Ordering::Relaxed);
     if get_method_bind_ptr.is_null() {
@@ -6334,6 +6654,12 @@ unsafe fn init_node_method_binds() {
     for &(cls, cls_sn, method, hash, slot) in specs {
         load_method_bind(get_mb_fn, cls, cls_sn, method, hash, slot);
     }
+
+    // Optional fast-path binds (never panic if hash/class differs — fallback uses variant_call)
+    try_load_method_bind(get_mb_fn, "Node3D", n3d_sn, "is_visible_in_tree", 36873697, &METHOD_NODE3D_IS_VISIBLE_IN_TREE);
+    try_load_method_bind(get_mb_fn, "Node3D", n3d_sn, "is_visible", 36873697, &METHOD_NODE3D_IS_VISIBLE);
+    try_load_method_bind(get_mb_fn, "Node3D", n3d_sn, "set_visible", 2586408642, &METHOD_NODE3D_SET_VISIBLE);
+    try_load_method_bind(get_mb_fn, "RigidBody3D", rb_sn, "is_sleeping", 36873697, &METHOD_RIGIDBODY_IS_SLEEPING);
 
     let engine = global_get_singleton("Engine");
     if !engine.is_null() {
@@ -6700,14 +7026,23 @@ pub unsafe extern "C" fn gdextension_entry(
         if let Some(f) = get_internal_fn(GDEXTENSION_VARIANT_TYPE_PACKED_FLOAT32_ARRAY) {
             PACKED_FLOAT32_GET_INTERNAL_PTR.store(f as *mut (), Ordering::Release);
         }
+        if let Some(f) = get_internal_fn(GDEXTENSION_VARIANT_TYPE_PACKED_VECTOR2_ARRAY) {
+            PACKED_VECTOR2_GET_INTERNAL_PTR.store(f as *mut (), Ordering::Release);
+        }
         if let Some(f) = get_internal_fn(GDEXTENSION_VARIANT_TYPE_PACKED_VECTOR3_ARRAY) {
             PACKED_VECTOR3_GET_INTERNAL_PTR.store(f as *mut (), Ordering::Release);
         }
     }
 
+    PACKED_BYTE_OPERATOR_INDEX.store(get_symbol("packed_byte_array_operator_index") as *mut (), Ordering::Release);
+    PACKED_INT32_OPERATOR_INDEX.store(get_symbol("packed_int32_array_operator_index") as *mut (), Ordering::Release);
+    PACKED_FLOAT32_OPERATOR_INDEX.store(get_symbol("packed_float32_array_operator_index") as *mut (), Ordering::Release);
+    PACKED_VECTOR2_OPERATOR_INDEX.store(get_symbol("packed_vector2_array_operator_index") as *mut (), Ordering::Release);
+    PACKED_VECTOR3_OPERATOR_INDEX.store(get_symbol("packed_vector3_array_operator_index") as *mut (), Ordering::Release);
     PACKED_BYTE_OPERATOR_INDEX_CONST.store(get_symbol("packed_byte_array_operator_index_const") as *mut (), Ordering::Release);
     PACKED_INT32_OPERATOR_INDEX_CONST.store(get_symbol("packed_int32_array_operator_index_const") as *mut (), Ordering::Release);
     PACKED_FLOAT32_OPERATOR_INDEX_CONST.store(get_symbol("packed_float32_array_operator_index_const") as *mut (), Ordering::Release);
+    PACKED_VECTOR2_OPERATOR_INDEX_CONST.store(get_symbol("packed_vector2_array_operator_index_const") as *mut (), Ordering::Release);
     PACKED_VECTOR3_OPERATOR_INDEX_CONST.store(get_symbol("packed_vector3_array_operator_index_const") as *mut (), Ordering::Release);
 
     let get_builtin_sym = get_symbol("variant_get_ptr_builtin_method");
@@ -6724,8 +7059,29 @@ pub unsafe extern "C" fn gdextension_entry(
         if let Some(f) = get_builtin_fn(GDEXTENSION_VARIANT_TYPE_PACKED_FLOAT32_ARRAY, size_sn.as_ptr(), PACKED_SIZE_HASH) {
             PACKED_FLOAT32_SIZE_METHOD.store(f as *mut (), Ordering::Release);
         }
+        if let Some(f) = get_builtin_fn(GDEXTENSION_VARIANT_TYPE_PACKED_VECTOR2_ARRAY, size_sn.as_ptr(), PACKED_SIZE_HASH) {
+            PACKED_VECTOR2_SIZE_METHOD.store(f as *mut (), Ordering::Release);
+        }
         if let Some(f) = get_builtin_fn(GDEXTENSION_VARIANT_TYPE_PACKED_VECTOR3_ARRAY, size_sn.as_ptr(), PACKED_SIZE_HASH) {
             PACKED_VECTOR3_SIZE_METHOD.store(f as *mut (), Ordering::Release);
+        }
+
+        let resize_sn = ManagedStringName::new("resize");
+        const PACKED_RESIZE_HASH: GDExtensionInt = 848867239;
+        if let Some(f) = get_builtin_fn(GDEXTENSION_VARIANT_TYPE_PACKED_BYTE_ARRAY, resize_sn.as_ptr(), PACKED_RESIZE_HASH) {
+            PACKED_BYTE_RESIZE_METHOD.store(f as *mut (), Ordering::Release);
+        }
+        if let Some(f) = get_builtin_fn(GDEXTENSION_VARIANT_TYPE_PACKED_INT32_ARRAY, resize_sn.as_ptr(), PACKED_RESIZE_HASH) {
+            PACKED_INT32_RESIZE_METHOD.store(f as *mut (), Ordering::Release);
+        }
+        if let Some(f) = get_builtin_fn(GDEXTENSION_VARIANT_TYPE_PACKED_FLOAT32_ARRAY, resize_sn.as_ptr(), PACKED_RESIZE_HASH) {
+            PACKED_FLOAT32_RESIZE_METHOD.store(f as *mut (), Ordering::Release);
+        }
+        if let Some(f) = get_builtin_fn(GDEXTENSION_VARIANT_TYPE_PACKED_VECTOR2_ARRAY, resize_sn.as_ptr(), PACKED_RESIZE_HASH) {
+            PACKED_VECTOR2_RESIZE_METHOD.store(f as *mut (), Ordering::Release);
+        }
+        if let Some(f) = get_builtin_fn(GDEXTENSION_VARIANT_TYPE_PACKED_VECTOR3_ARRAY, resize_sn.as_ptr(), PACKED_RESIZE_HASH) {
+            PACKED_VECTOR3_RESIZE_METHOD.store(f as *mut (), Ordering::Release);
         }
     }
 

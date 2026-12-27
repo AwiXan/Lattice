@@ -538,6 +538,7 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 							E.value.hint == SL::ShaderNode::Uniform::HINT_ORM_TEXTURE ||
 							E.value.hint == SL::ShaderNode::Uniform::HINT_EMISSION_TEXTURE ||
 							E.value.hint == SL::ShaderNode::Uniform::HINT_VELOCITY_TEXTURE ||
+							E.value.hint == SL::ShaderNode::Uniform::HINT_AO_TEXTURE ||
 							E.value.hint == SL::ShaderNode::Uniform::HINT_BLIT_SOURCE0 ||
 							E.value.hint == SL::ShaderNode::Uniform::HINT_BLIT_SOURCE1 ||
 							E.value.hint == SL::ShaderNode::Uniform::HINT_BLIT_SOURCE2 ||
@@ -591,6 +592,7 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 						uniform.hint == SL::ShaderNode::Uniform::HINT_ORM_TEXTURE ||
 						uniform.hint == SL::ShaderNode::Uniform::HINT_EMISSION_TEXTURE ||
 						uniform.hint == SL::ShaderNode::Uniform::HINT_VELOCITY_TEXTURE ||
+						uniform.hint == SL::ShaderNode::Uniform::HINT_AO_TEXTURE ||
 						uniform.hint == SL::ShaderNode::Uniform::HINT_BLIT_SOURCE0 ||
 						uniform.hint == SL::ShaderNode::Uniform::HINT_BLIT_SOURCE1 ||
 						uniform.hint == SL::ShaderNode::Uniform::HINT_BLIT_SOURCE2 ||
@@ -980,6 +982,9 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 						} else if (u.hint == ShaderLanguage::ShaderNode::Uniform::HINT_VELOCITY_TEXTURE) {
 							name = "velocity_buffer";
 							r_gen_code.uses_velocity_texture = true;
+						} else if (u.hint == ShaderLanguage::ShaderNode::Uniform::HINT_AO_TEXTURE) {
+							name = "ao_buffer";
+							r_gen_code.uses_ao_texture = true;
 						} else if (u.hint == ShaderLanguage::ShaderNode::Uniform::HINT_BLIT_SOURCE0) {
 							name = "source0";
 						} else if (u.hint == ShaderLanguage::ShaderNode::Uniform::HINT_BLIT_SOURCE1) {
@@ -1347,7 +1352,8 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 										} else if (u.hint == ShaderLanguage::ShaderNode::Uniform::HINT_ALBEDO_TEXTURE ||
 												u.hint == ShaderLanguage::ShaderNode::Uniform::HINT_ORM_TEXTURE ||
 												u.hint == ShaderLanguage::ShaderNode::Uniform::HINT_EMISSION_TEXTURE ||
-												u.hint == ShaderLanguage::ShaderNode::Uniform::HINT_VELOCITY_TEXTURE) {
+												u.hint == ShaderLanguage::ShaderNode::Uniform::HINT_VELOCITY_TEXTURE ||
+												u.hint == ShaderLanguage::ShaderNode::Uniform::HINT_AO_TEXTURE) {
 											is_gbuffer_texture = true;
 										}
 										sampler_name = _get_sampler_name(u.filter, u.repeat);
@@ -1372,7 +1378,8 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 													} else if (function->arguments[j].tex_hint == ShaderLanguage::ShaderNode::Uniform::HINT_ALBEDO_TEXTURE ||
 															function->arguments[j].tex_hint == ShaderLanguage::ShaderNode::Uniform::HINT_ORM_TEXTURE ||
 															function->arguments[j].tex_hint == ShaderLanguage::ShaderNode::Uniform::HINT_EMISSION_TEXTURE ||
-															function->arguments[j].tex_hint == ShaderLanguage::ShaderNode::Uniform::HINT_VELOCITY_TEXTURE) {
+															function->arguments[j].tex_hint == ShaderLanguage::ShaderNode::Uniform::HINT_VELOCITY_TEXTURE ||
+															function->arguments[j].tex_hint == ShaderLanguage::ShaderNode::Uniform::HINT_AO_TEXTURE) {
 														is_gbuffer_texture = true;
 													}
 													sampler_name = _get_sampler_name(function->arguments[j].tex_argument_filter, function->arguments[j].tex_argument_repeat);
@@ -1422,7 +1429,8 @@ String ShaderCompiler::_dump_node_code(const SL::Node *p_node, int p_level, Gene
 										} else if (u.hint == ShaderLanguage::ShaderNode::Uniform::HINT_ALBEDO_TEXTURE ||
 												u.hint == ShaderLanguage::ShaderNode::Uniform::HINT_ORM_TEXTURE ||
 												u.hint == ShaderLanguage::ShaderNode::Uniform::HINT_EMISSION_TEXTURE ||
-												u.hint == ShaderLanguage::ShaderNode::Uniform::HINT_VELOCITY_TEXTURE) {
+												u.hint == ShaderLanguage::ShaderNode::Uniform::HINT_VELOCITY_TEXTURE ||
+												u.hint == ShaderLanguage::ShaderNode::Uniform::HINT_AO_TEXTURE) {
 											multiview_uv_needed = true;
 										}
 									}
@@ -1698,6 +1706,7 @@ Error ShaderCompiler::compile(RSE::ShaderMode p_mode, const String &p_code, Iden
 	r_gen_code.uses_orm_texture = false;
 	r_gen_code.uses_emission_texture = false;
 	r_gen_code.uses_velocity_texture = false;
+	r_gen_code.uses_ao_texture = false;
 
 	used_name_defines.clear();
 	used_rmode_defines.clear();

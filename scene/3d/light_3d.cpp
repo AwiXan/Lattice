@@ -544,7 +544,7 @@ Light3D::Light3D(RSE::LightType p_type) {
 	set_param(PARAM_CONTACT_SHADOW_BLUR, 1.0);
 	// Each omni, spot or area light casting them is another pass over the
 	// screen, so they cast them when asked to; the sun does by default.
-	set_allow_contact_shadows(p_type == RSE::LIGHT_DIRECTIONAL);
+	set_allow_contact_shadows(true);
 	// For OmniLight3D and SpotLight3D, specified in Lumens.
 	set_param(PARAM_INTENSITY, 1000.0);
 	set_temperature(6500.0); // Nearly white.

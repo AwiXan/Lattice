@@ -1,8 +1,12 @@
 #include "audio_stream_dynamic.h"
 #include "audio_stream_playback_dynamic.h"
 
+#include "core/debugger/engine_debugger.h"
+#include "core/io/resource_loader.h"
+#include "core/io/resource_uid.h"
 #include "core/object/callable_mp.h"
 #include "core/object/class_db.h"
+#include "scene/resources/curve.h"
 
 AudioStreamDynamic::AudioStreamDynamic() {
 	_ensure_output_node();
@@ -630,6 +634,7 @@ void AudioStreamDynamic::compile() {
 			patch->has_finite_voice_nodes = true;
 			cn.flag0 = n_wp->get_loop();
 			cn.flag1 = n_wp->get_play_on_start();
+			cn.respect_import_loop = n_wp->get_respect_import_loop();
 			cn.mode = n_wp->get_cubic_interpolation() ? 1 : 0;
 			const Vector2 pr = n_wp->get_pitch_range();
 			const Vector2 gr = n_wp->get_gain_range();
@@ -652,6 +657,7 @@ void AudioStreamDynamic::compile() {
 			patch->has_finite_voice_nodes = true;
 			cn.flag0 = n_rc->get_loop();
 			cn.flag1 = n_rc->get_play_on_start();
+			cn.respect_import_loop = n_rc->get_respect_import_loop();
 			cn.int_param = n_rc->get_avoid_recent_count();
 			const Vector2 pr = n_rc->get_pitch_range();
 			const Vector2 gr = n_rc->get_gain_range();
@@ -707,6 +713,7 @@ void AudioStreamDynamic::compile() {
 			cn.kind = KIND_STITCH_PLAYER;
 			patch->has_finite_voice_nodes = true;
 			cn.flag1 = n_sp->get_play_on_start();
+			cn.respect_import_loop = n_sp->get_respect_import_loop();
 			cn.fparams[0] = n_sp->get_pitch_scale();
 			cn.fparams[1] = n_sp->get_gain();
 			cn.fparams[2] = n_sp->get_crossfade_ms();
@@ -805,6 +812,39 @@ void AudioStreamDynamic::compile() {
 			cn.fparams[0] = n_ds->get_drive();
 			cn.fparams[1] = n_ds->get_mix();
 			cn.fparams[2] = n_ds->get_output_gain();
+			cn.fparams[3] = n_ds->get_pre_gain_db();
+			cn.fparams[4] = n_ds->get_tone_hz();
+			cn.fparams[5] = n_ds->get_bit_depth();
+			cn.fparams[6] = n_ds->get_downsample_hz();
+			cn.flag0 = n_ds->get_auto_gain();
+		} else if (const auto *n_eq = Object::cast_to<AudioStreamDynamicNodeEqualizer>(node.ptr())) {
+			cn.kind = KIND_EQUALIZER;
+			const int bc = CLAMP(n_eq->get_band_count(), 2, CompiledNode::MAX_EQ_BANDS);
+			cn.int_param = bc;
+			cn.fparams[0] = n_eq->get_mix();
+			cn.fparams[1] = n_eq->get_output_gain();
+			cn.eq_pool_offset = patch->num_eq_bands;
+			patch->num_eq_bands += bc;
+			PackedFloat32Array divs = n_eq->get_divider_frequencies();
+			if (divs.size() != bc - 1) {
+				divs = AudioStreamDynamicNodeEqualizer::compute_default_dividers(bc);
+			}
+			for (int b = 0; b < bc; b++) {
+				cn.eq_gains_db[b] = n_eq->get_band_gain_db(b);
+				if (b == 0) {
+					cn.eq_freqs[b] = CLAMP(divs[0], 30.0f, 18000.0f);
+					cn.eq_q[b] = 0.70710678f;
+				} else if (b == bc - 1) {
+					cn.eq_freqs[b] = CLAMP(divs[bc - 2], 30.0f, 18000.0f);
+					cn.eq_q[b] = 0.70710678f;
+				} else {
+					const float f_lo = CLAMP(divs[b - 1], 30.0f, 18000.0f);
+					const float f_hi = CLAMP(MAX(divs[b], f_lo * 1.12f), 30.0f, 18000.0f);
+					const float fc = std::sqrt(f_lo * f_hi);
+					cn.eq_freqs[b] = fc;
+					cn.eq_q[b] = CLAMP(fc / MAX(1.0f, f_hi - f_lo), 0.35f, 8.0f);
+				}
+			}
 		} else if (const auto *n_td = Object::cast_to<AudioStreamDynamicNodeTriggerDelay>(node.ptr())) {
 			cn.kind = KIND_TRIGGER_DELAY;
 			cn.fparams[0] = n_td->get_delay_ms();
@@ -834,6 +874,50 @@ void AudioStreamDynamic::compile() {
 			cn.fparams[2] = n_tr->get_min_rate_hz();
 			cn.fparams[3] = n_tr->get_max_rate_hz();
 			cn.fparams[4] = n_tr->get_interval_jitter();
+		} else if (const auto *n_fc = Object::cast_to<AudioStreamDynamicNodeFloatConstant>(node.ptr())) {
+			cn.kind = KIND_FLOAT_CONSTANT;
+			cn.fparams[0] = n_fc->get_value();
+		} else if (const auto *n_math = Object::cast_to<AudioStreamDynamicNodeMath>(node.ptr())) {
+			cn.kind = KIND_MATH;
+			cn.mode = (int32_t)n_math->get_operation();
+			cn.fparams[0] = n_math->get_default_a();
+			cn.fparams[1] = n_math->get_default_b();
+		} else if (const auto *n_mf = Object::cast_to<AudioStreamDynamicNodeMathFunc>(node.ptr())) {
+			cn.kind = KIND_MATH_FUNC;
+			cn.mode = (int32_t)n_mf->get_function();
+			cn.fparams[0] = n_mf->get_default_value();
+		} else if (const auto *n_cl = Object::cast_to<AudioStreamDynamicNodeClamp>(node.ptr())) {
+			cn.kind = KIND_CLAMP;
+			cn.fparams[0] = n_cl->get_default_value();
+			cn.fparams[1] = n_cl->get_min_value();
+			cn.fparams[2] = n_cl->get_max_value();
+		} else if (const auto *n_lp = Object::cast_to<AudioStreamDynamicNodeLerp>(node.ptr())) {
+			cn.kind = KIND_LERP;
+			cn.mode = (int32_t)n_lp->get_mode();
+			cn.fparams[0] = n_lp->get_default_a();
+			cn.fparams[1] = n_lp->get_default_b();
+			cn.fparams[2] = n_lp->get_default_t();
+			cn.flag0 = n_lp->get_clamp_result();
+		} else if (const auto *n_cmp = Object::cast_to<AudioStreamDynamicNodeCompare>(node.ptr())) {
+			cn.kind = KIND_COMPARE;
+			cn.mode = (int32_t)n_cmp->get_comparison();
+			cn.fparams[0] = n_cmp->get_default_a();
+			cn.fparams[1] = n_cmp->get_default_b();
+		} else if (const auto *n_sel = Object::cast_to<AudioStreamDynamicNodeSelect>(node.ptr())) {
+			cn.kind = KIND_SELECT;
+			cn.flag0 = n_sel->get_default_condition();
+			cn.fparams[0] = n_sel->get_default_true();
+			cn.fparams[1] = n_sel->get_default_false();
+		} else if (const auto *n_gn = Object::cast_to<AudioStreamDynamicNodeGain>(node.ptr())) {
+			cn.kind = KIND_GAIN;
+			cn.fparams[0] = n_gn->get_gain();
+		} else if (const auto *n_rm = Object::cast_to<AudioStreamDynamicNodeRemap>(node.ptr())) {
+			cn.kind = KIND_REMAP;
+			cn.fparams[0] = n_rm->get_in_min();
+			cn.fparams[1] = n_rm->get_in_max();
+			cn.fparams[2] = n_rm->get_out_min();
+			cn.fparams[3] = n_rm->get_out_max();
+			cn.flag0 = n_rm->get_clamp_result();
 		}
 	}
 
@@ -866,6 +950,8 @@ void AudioStreamDynamic::compile() {
 				case KIND_OUTPUT:
 				case KIND_BIQUAD_FILTER:
 				case KIND_DISTORTION:
+				case KIND_GAIN:
+				case KIND_EQUALIZER:
 					audio_idx = (c.to_port == 0) ? 0 : -1;
 					break;
 				case KIND_BLEND_1D:
@@ -939,6 +1025,27 @@ void AudioStreamDynamic::compile() {
 				case KIND_TRIGGER_REPEAT:
 					scalar_idx = (c.to_port == 0 || c.to_port == 1) ? c.to_port : -1;
 					break;
+				case KIND_MATH:
+				case KIND_COMPARE:
+					scalar_idx = (c.to_port == 0 || c.to_port == 1) ? c.to_port : -1;
+					break;
+				case KIND_MATH_FUNC:
+					scalar_idx = (c.to_port == 0) ? 0 : -1;
+					break;
+				case KIND_CLAMP:
+				case KIND_LERP:
+				case KIND_SELECT:
+					scalar_idx = (c.to_port >= 0 && c.to_port <= 2) ? c.to_port : -1;
+					break;
+				case KIND_GAIN:
+					scalar_idx = (c.to_port == 1) ? 0 : -1;
+					break;
+				case KIND_EQUALIZER:
+					scalar_idx = (c.to_port >= 1 && c.to_port <= CompiledNode::MAX_SCALAR_INPUTS) ? (c.to_port - 1) : -1;
+					break;
+				case KIND_REMAP:
+					scalar_idx = (c.to_port >= 0 && c.to_port <= 4) ? c.to_port : -1;
+					break;
 				default:
 					break;
 			}
@@ -970,11 +1077,14 @@ void AudioStreamDynamic::compile() {
 	patch->silence_threshold_linear = Math::db_to_linear(silence_threshold_db);
 	patch->max_polyphony = max_polyphony;
 
-	MutexLock lock(compile_mutex);
-	patch_version++;
-	patch->version = patch_version;
-	compiled_patch = patch;
-	patch_dirty = false;
+	{
+		MutexLock lock(compile_mutex);
+		patch_version++;
+		patch->version = patch_version;
+		compiled_patch = patch;
+		patch_dirty = false;
+	}
+	AudioStreamPlaybackDynamic::notify_stream_compiled(get_instance_id(), get_path(), patch);
 }
 
 Ref<AudioStreamDynamic::CompiledPatch> AudioStreamDynamic::get_compiled_patch() {
@@ -994,7 +1104,7 @@ Ref<AudioStreamPlayback> AudioStreamDynamic::instantiate_playback() {
 	Ref<CompiledPatch> patch = get_compiled_patch();
 	Ref<AudioStreamPlaybackDynamic> pb;
 	pb.instantiate();
-	pb->setup(patch);
+	pb->setup(patch, get_instance_id(), get_path());
 	return pb;
 }
 
@@ -1274,6 +1384,8 @@ void AudioStreamDynamic::_bind_methods() {
 
 	ClassDB::bind_method(D_METHOD("clear_graph"), &AudioStreamDynamic::clear_graph);
 	ClassDB::bind_method(D_METHOD("apply_preset", "preset"), &AudioStreamDynamic::apply_preset);
+	ClassDB::bind_method(D_METHOD("export_live_snapshot"), &AudioStreamDynamic::export_live_snapshot);
+	ClassDB::bind_method(D_METHOD("apply_live_snapshot", "snapshot"), &AudioStreamDynamic::apply_live_snapshot);
 	ClassDB::bind_static_method("AudioStreamDynamic", D_METHOD("mix_playback_to_pcm16", "playback", "frames", "mono", "rate_scale"), &AudioStreamDynamic::mix_playback_to_pcm16, DEFVAL(true), DEFVAL(1.0f));
 
 	// Internal serialized graph storage
@@ -1344,4 +1456,467 @@ PackedByteArray AudioStreamDynamic::mix_playback_to_pcm16(const Ref<AudioStreamP
 		out.resize(done * channels * (int)sizeof(int16_t));
 	}
 	return out;
+}
+
+// ---------------------------------------------------------------------------
+// Live Sync Snapshot Serialization (Pure-Variant for EngineDebugger IPC)
+// ---------------------------------------------------------------------------
+
+static Variant _serialize_variant_for_ipc(const Variant &p_val) {
+	switch (p_val.get_type()) {
+		case Variant::OBJECT: {
+			Object *obj = p_val;
+			if (!obj) {
+				return Variant();
+			}
+			if (Curve *curve = Object::cast_to<Curve>(obj)) {
+				Dictionary d;
+				d["__type__"] = "Curve";
+				d["min_value"] = curve->get_min_value();
+				d["max_value"] = curve->get_max_value();
+				d["min_domain"] = curve->get_min_domain();
+				d["max_domain"] = curve->get_max_domain();
+				d["bake_resolution"] = curve->get_bake_resolution();
+				Array pts;
+				const int pc = curve->get_point_count();
+				pts.resize(pc);
+				for (int i = 0; i < pc; i++) {
+					Dictionary pd;
+					pd["pos"] = curve->get_point_position(i);
+					pd["lt"] = curve->get_point_left_tangent(i);
+					pd["rt"] = curve->get_point_right_tangent(i);
+					pd["lm"] = (int)curve->get_point_left_mode(i);
+					pd["rm"] = (int)curve->get_point_right_mode(i);
+					pts[i] = pd;
+				}
+				d["points"] = pts;
+				return d;
+			}
+			if (Resource *res = Object::cast_to<Resource>(obj)) {
+				const String rp = res->get_path();
+				if (!rp.is_empty()) {
+					Dictionary d;
+					d["__type__"] = "ResourcePath";
+					d["path"] = rp;
+					return d;
+				}
+			}
+			return Variant();
+		}
+		case Variant::ARRAY: {
+			Array src = p_val;
+			Array dst;
+			dst.resize(src.size());
+			for (int i = 0; i < src.size(); i++) {
+				dst[i] = _serialize_variant_for_ipc(src[i]);
+			}
+			return dst;
+		}
+		case Variant::DICTIONARY: {
+			Dictionary src = p_val;
+			Dictionary dst;
+			for (const KeyValue<Variant, Variant> &kv : src) {
+				dst[_serialize_variant_for_ipc(kv.key)] = _serialize_variant_for_ipc(kv.value);
+			}
+			return dst;
+		}
+		default:
+			return p_val;
+	}
+}
+
+static Variant _deserialize_variant_from_ipc(const Variant &p_val) {
+	switch (p_val.get_type()) {
+		case Variant::DICTIONARY: {
+			Dictionary src = p_val;
+			if (src.has("__type__")) {
+				const String tag = String(src["__type__"]);
+				if (tag == "Curve") {
+					Ref<Curve> curve;
+					curve.instantiate();
+					curve->set_min_value(float(src.get("min_value", 0.0f)));
+					curve->set_max_value(float(src.get("max_value", 1.0f)));
+					curve->set_min_domain(float(src.get("min_domain", 0.0f)));
+					curve->set_max_domain(float(src.get("max_domain", 1.0f)));
+					curve->set_bake_resolution(int(src.get("bake_resolution", 100)));
+					Array pts = src.get("points", Array());
+					for (int i = 0; i < pts.size(); i++) {
+						Dictionary pd = pts[i];
+						curve->add_point_no_update(
+								pd.get("pos", Vector2()),
+								float(pd.get("lt", 0.0f)),
+								float(pd.get("rt", 0.0f)),
+								Curve::TangentMode(int(pd.get("lm", 0))),
+								Curve::TangentMode(int(pd.get("rm", 0))));
+					}
+					curve->bake();
+					return curve;
+				}
+				if (tag == "ResourcePath") {
+					String rp = String(src.get("path", ""));
+					if (!rp.is_empty()) {
+						return ResourceLoader::load(ResourceUID::ensure_path(rp));
+					}
+					return Variant();
+				}
+			}
+			Dictionary dst;
+			for (const KeyValue<Variant, Variant> &kv : src) {
+				dst[_deserialize_variant_from_ipc(kv.key)] = _deserialize_variant_from_ipc(kv.value);
+			}
+			return dst;
+		}
+		case Variant::ARRAY: {
+			Array src = p_val;
+			Array dst;
+			dst.resize(src.size());
+			for (int i = 0; i < src.size(); i++) {
+				dst[i] = _deserialize_variant_from_ipc(src[i]);
+			}
+			return dst;
+		}
+		default:
+			return p_val;
+	}
+}
+
+Dictionary AudioStreamDynamic::export_live_snapshot() const {
+	Dictionary snap;
+	snap["max_polyphony"] = max_polyphony;
+	snap["auto_stop_when_silent"] = auto_stop_when_silent;
+	snap["silence_threshold_db"] = silence_threshold_db;
+
+	TypedArray<Dictionary> raw_params = _get_parameters_data();
+	Array params_arr;
+	params_arr.resize(raw_params.size());
+	for (int i = 0; i < raw_params.size(); i++) {
+		params_arr[i] = _serialize_variant_for_ipc(raw_params[i]);
+	}
+	snap["parameters"] = params_arr;
+
+	TypedArray<Dictionary> raw_conns = _get_connections_data();
+	Array conns_arr;
+	conns_arr.resize(raw_conns.size());
+	for (int i = 0; i < raw_conns.size(); i++) {
+		conns_arr[i] = raw_conns[i];
+	}
+	snap["connections"] = conns_arr;
+
+	PackedInt32Array ids = get_node_ids();
+	Array nodes_arr;
+	for (int i = 0; i < ids.size(); i++) {
+		const int id = ids[i];
+		const GraphNodeEntry *entry = graph_nodes.getptr(id);
+		if (!entry || entry->node.is_null()) {
+			continue;
+		}
+		Ref<AudioStreamDynamicNode> node = entry->node;
+		Dictionary nd;
+		nd["id"] = id;
+		nd["pos"] = entry->position;
+		nd["class"] = node->get_class();
+
+		Dictionary props;
+		List<PropertyInfo> pinfo;
+		node->get_property_list(&pinfo);
+		for (const PropertyInfo &pi : pinfo) {
+			if (!(pi.usage & PROPERTY_USAGE_STORAGE)) {
+				continue;
+			}
+			const String pname = pi.name;
+			if (pname == "resource_local_to_scene" || pname == "resource_path" || pname == "resource_name" || pname == "script" || pname.begins_with("metadata/")) {
+				continue;
+			}
+			props[pname] = _serialize_variant_for_ipc(node->get(pi.name));
+		}
+		nd["props"] = props;
+		nodes_arr.push_back(nd);
+	}
+	snap["nodes"] = nodes_arr;
+	return snap;
+}
+
+bool AudioStreamDynamic::apply_live_snapshot(const Dictionary &p_snapshot) {
+	if (!p_snapshot.has("nodes")) {
+		return false;
+	}
+
+	if (p_snapshot.has("max_polyphony")) {
+		max_polyphony = CLAMP(int(p_snapshot["max_polyphony"]), 1, 64);
+	}
+	if (p_snapshot.has("auto_stop_when_silent")) {
+		auto_stop_when_silent = bool(p_snapshot["auto_stop_when_silent"]);
+	}
+	if (p_snapshot.has("silence_threshold_db")) {
+		silence_threshold_db = CLAMP(float(p_snapshot["silence_threshold_db"]), -120.0f, -6.0f);
+	}
+
+	if (p_snapshot.has("parameters")) {
+		Array params_arr = p_snapshot["parameters"];
+		parameters.clear();
+		for (int i = 0; i < params_arr.size(); i++) {
+			Dictionary d = params_arr[i];
+			ParameterDef def;
+			def.name = d.get("name", StringName());
+			def.type = ParamType(int(d.get("type", 0)));
+			def.default_value = _deserialize_variant_from_ipc(d.get("default", Variant()));
+			def.min_value = float(d.get("min", 0.0f));
+			def.max_value = float(d.get("max", 1.0f));
+			def.options = d.get("options", PackedStringArray());
+			if (!def.name.is_empty()) {
+				parameters.push_back(def);
+			}
+		}
+	}
+
+	for (KeyValue<int, GraphNodeEntry> &kv : graph_nodes) {
+		if (kv.value.node.is_valid()) {
+			kv.value.node->disconnect_changed(callable_mp(this, &AudioStreamDynamic::_on_node_changed));
+		}
+	}
+	graph_nodes.clear();
+	next_node_id = 1;
+
+	Array nodes_arr = p_snapshot["nodes"];
+	for (int i = 0; i < nodes_arr.size(); i++) {
+		Dictionary nd = nodes_arr[i];
+		const int id = int(nd.get("id", -1));
+		const String cls = String(nd.get("class", ""));
+		if (id < 0 || cls.is_empty() || !ClassDB::class_exists(cls)) {
+			continue;
+		}
+		Object *inst = ClassDB::instantiate(cls);
+		Ref<AudioStreamDynamicNode> node = Ref<AudioStreamDynamicNode>(Object::cast_to<AudioStreamDynamicNode>(inst));
+		if (node.is_null()) {
+			continue;
+		}
+
+		Dictionary props = nd.get("props", Dictionary());
+		for (const KeyValue<Variant, Variant> &kv : props) {
+			const StringName pname = StringName(String(kv.key));
+			const Variant raw_val = _deserialize_variant_from_ipc(kv.value);
+			if (raw_val.get_type() == Variant::ARRAY) {
+				Variant cur = node->get(pname);
+				if (cur.get_type() == Variant::ARRAY) {
+					Array target_arr = cur;
+					if (target_arr.is_typed()) {
+						Array src_arr = raw_val;
+						target_arr.clear();
+						for (int e = 0; e < src_arr.size(); e++) {
+							target_arr.push_back(src_arr[e]);
+						}
+						node->set(pname, target_arr);
+						continue;
+					}
+				}
+			}
+			node->set(pname, raw_val);
+		}
+
+		node->connect_changed(callable_mp(this, &AudioStreamDynamic::_on_node_changed));
+		GraphNodeEntry entry;
+		entry.node = node;
+		entry.position = nd.get("pos", Vector2());
+		graph_nodes.insert(id, entry);
+		if (id >= next_node_id) {
+			next_node_id = id + 1;
+		}
+	}
+	_ensure_output_node();
+
+	if (p_snapshot.has("connections")) {
+		connections.clear();
+		Array conns_arr = p_snapshot["connections"];
+		for (int i = 0; i < conns_arr.size(); i++) {
+			Dictionary d = conns_arr[i];
+			Connection c;
+			c.from_node = int(d.get("from_node", -1));
+			c.from_port = int(d.get("from_port", 0));
+			c.to_node = int(d.get("to_node", -1));
+			c.to_port = int(d.get("to_port", 0));
+			if (c.from_node >= 0 && c.to_node >= 0) {
+				connections.push_back(c);
+			}
+		}
+	}
+
+	{
+		MutexLock lock(compile_mutex);
+		patch_dirty = true;
+	}
+	compile();
+	emit_changed();
+	emit_signal(SNAME("parameter_list_changed"));
+	return true;
+}
+
+// ---------------------------------------------------------------------------
+// Runtime EngineDebugger Capture ("audio_stream_dynamic:*")
+// ---------------------------------------------------------------------------
+
+static String _normalize_dynamic_res_path(const String &p_path) {
+	if (p_path.is_empty()) {
+		return p_path;
+	}
+	return ResourceUID::ensure_path(p_path);
+}
+
+static Error _audio_stream_dynamic_debugger_capture(void *p_user, const String &p_msg, const Array &p_args, bool &r_captured) {
+	if (p_msg == "push_patch") {
+		r_captured = true;
+		if (p_args.size() < 2) {
+			return ERR_INVALID_DATA;
+		}
+		const String res_path = _normalize_dynamic_res_path(String(p_args[0]));
+		const Dictionary snapshot = p_args[1];
+		if (res_path.is_empty()) {
+			return OK;
+		}
+
+		HashSet<ObjectID> seen_ids;
+		Vector<Ref<AudioStreamDynamic>> targets;
+
+		Ref<Resource> cached = ResourceCache::get_ref(res_path);
+		if (Ref<AudioStreamDynamic> dyn = cached; dyn.is_valid()) {
+			seen_ids.insert(dyn->get_instance_id());
+			targets.push_back(dyn);
+		}
+
+		LocalVector<Ref<AudioStreamPlaybackDynamic>> pbs;
+		AudioStreamPlaybackDynamic::collect_playbacks_for_path(res_path, pbs);
+		for (uint32_t i = 0; i < pbs.size(); i++) {
+			const ObjectID oid = pbs[i]->get_owner_stream_id();
+			if (oid.is_null() || seen_ids.has(oid)) {
+				continue;
+			}
+			Object *obj = ObjectDB::get_instance(oid);
+			if (AudioStreamDynamic *dyn = Object::cast_to<AudioStreamDynamic>(obj)) {
+				seen_ids.insert(oid);
+				targets.push_back(Ref<AudioStreamDynamic>(dyn));
+			}
+		}
+
+		for (int i = 0; i < targets.size(); i++) {
+			targets.write[i]->apply_live_snapshot(snapshot);
+		}
+		return OK;
+	}
+
+	if (p_msg == "poll_telemetry") {
+		r_captured = true;
+		if (!EngineDebugger::is_active() || p_args.size() < 1) {
+			return OK;
+		}
+		const String res_path = _normalize_dynamic_res_path(String(p_args[0]));
+		const int64_t req_id = p_args.size() >= 2 ? int64_t(p_args[1]) : 0;
+
+		LocalVector<Ref<AudioStreamPlaybackDynamic>> pbs;
+		AudioStreamPlaybackDynamic::collect_playbacks_for_path(res_path, pbs);
+
+		Array instances;
+		Ref<AudioStreamPlaybackDynamic> chosen;
+		int64_t chosen_id = 0;
+		float best_score = -1.0f;
+
+		for (uint32_t i = 0; i < pbs.size(); i++) {
+			Ref<AudioStreamPlaybackDynamic> pb = pbs[i];
+			const int64_t pid = (int64_t)pb->get_instance_id();
+			const bool playing = pb->is_playing();
+			const float pk = MAX(pb->get_peak_left(), pb->get_peak_right());
+
+			Dictionary idesc;
+			idesc["id"] = pid;
+			idesc["playing"] = playing;
+			idesc["peak"] = pk;
+			instances.push_back(idesc);
+
+			if (req_id != 0 && pid == req_id) {
+				chosen = pb;
+				chosen_id = pid;
+			} else if (req_id == 0) {
+				const float score = (playing ? 100.0f : 0.0f) + pk;
+				if (score > best_score) {
+					best_score = score;
+					chosen = pb;
+					chosen_id = pid;
+				}
+			}
+		}
+		if (chosen.is_null() && !pbs.is_empty()) {
+			chosen = pbs[0];
+			chosen_id = (int64_t)chosen->get_instance_id();
+		}
+
+		Dictionary reply;
+		if (chosen.is_valid()) {
+			reply = chosen->capture_telemetry_snapshot();
+		} else {
+			reply["playing"] = false;
+			reply["peak_l"] = 0.0f;
+			reply["peak_r"] = 0.0f;
+			reply["params"] = Dictionary();
+			reply["node_scalar"] = Dictionary();
+			reply["node_rms"] = Dictionary();
+			reply["node_gain"] = Dictionary();
+			reply["node_trig"] = Dictionary();
+			reply["node_voices"] = Dictionary();
+		}
+		reply["res_path"] = res_path;
+		reply["instances"] = instances;
+		reply["selected_id"] = chosen_id;
+
+		Array msg_args;
+		msg_args.push_back(reply);
+		EngineDebugger::get_singleton()->send_message("audio_stream_dynamic:telemetry", msg_args);
+		return OK;
+	}
+
+	if (p_msg == "set_param") {
+		r_captured = true;
+		if (p_args.size() < 4) {
+			return OK;
+		}
+		const String res_path = _normalize_dynamic_res_path(String(p_args[0]));
+		const int64_t req_id = int64_t(p_args[1]);
+		const StringName pname = StringName(String(p_args[2]));
+		const Variant pval = p_args[3];
+
+		LocalVector<Ref<AudioStreamPlaybackDynamic>> pbs;
+		AudioStreamPlaybackDynamic::collect_playbacks_for_path(res_path, pbs);
+		for (uint32_t i = 0; i < pbs.size(); i++) {
+			if (req_id == 0 || (int64_t)pbs[i]->get_instance_id() == req_id) {
+				pbs[i]->set_parameter(pname, pval);
+			}
+		}
+		return OK;
+	}
+
+	if (p_msg == "trigger") {
+		r_captured = true;
+		if (p_args.size() < 3) {
+			return OK;
+		}
+		const String res_path = _normalize_dynamic_res_path(String(p_args[0]));
+		const int64_t req_id = int64_t(p_args[1]);
+		const StringName pname = StringName(String(p_args[2]));
+
+		LocalVector<Ref<AudioStreamPlaybackDynamic>> pbs;
+		AudioStreamPlaybackDynamic::collect_playbacks_for_path(res_path, pbs);
+		for (uint32_t i = 0; i < pbs.size(); i++) {
+			if (req_id == 0 || (int64_t)pbs[i]->get_instance_id() == req_id) {
+				pbs[i]->trigger(pname);
+			}
+		}
+		return OK;
+	}
+
+	return OK;
+}
+
+void AudioStreamDynamic::register_debugger_capture() {
+	EngineDebugger::register_message_capture("audio_stream_dynamic", EngineDebugger::Capture(nullptr, &_audio_stream_dynamic_debugger_capture));
+}
+
+void AudioStreamDynamic::unregister_debugger_capture() {
+	EngineDebugger::unregister_message_capture("audio_stream_dynamic");
 }

@@ -76,6 +76,7 @@ public:
 	virtual void set_softshadow_projector_pairing(bool p_softshadow, bool p_projector) = 0;
 	// Whether an area light reaches the instance, for renderers that pay for area lights per instance.
 	virtual void set_area_light_pairing(bool p_area_lights) {}
+	virtual void set_decal_target_id(uint32_t p_id) {}
 };
 
 // Base implementation of RenderGeometryInstance shared by internal renderers.
@@ -100,6 +101,7 @@ public:
 	bool use_aabb_center = true;
 
 	uint32_t layer_mask = 1;
+	uint32_t decal_target_id = 0;
 
 	bool fade_near = false;
 	float fade_near_begin = 0;
@@ -150,6 +152,7 @@ public:
 	virtual void set_use_dynamic_gi(bool p_enable) override;
 	virtual void set_instance_shader_uniforms_offset(int32_t p_offset) override;
 	virtual void set_cast_double_sided_shadows(bool p_enable) override;
+	virtual void set_decal_target_id(uint32_t p_id) override { decal_target_id = p_id; }
 
 	virtual void reset_motion_vectors() override;
 

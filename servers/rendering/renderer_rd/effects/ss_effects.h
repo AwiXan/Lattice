@@ -542,6 +542,9 @@ private:
 		float opacity;
 		float blur;
 		float taa_frame_count;
+		float depth_linearize[2];
+		uint32_t orthogonal;
+		uint32_t pad;
 	};
 
 	/* Subsurface scattering */

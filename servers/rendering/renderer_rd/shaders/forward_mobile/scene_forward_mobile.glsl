@@ -1553,6 +1553,22 @@ void main() {
 			break;
 		}
 
+		uint decal_mask = decals.data[decal_index].mask;
+		if (bool(decal_mask & (1u << 26u))) {
+			uint target_count = (decal_mask >> 27u) & 31u;
+			uint inst_uid = floatBitsToUint(instances.data[draw_call.instance_index].compressed_aabb_position_pad.w);
+			bool matched = false;
+			for (uint ti = 0u; ti < target_count; ti++) {
+				if (decals.data[decal_index].target_ids[ti >> 2u][ti & 3u] == inst_uid) {
+					matched = true;
+					break;
+				}
+			}
+			if (!matched) {
+				continue;
+			}
+		}
+
 		vec3 uv_local = (decals.data[decal_index].xform * vec4(vertex, 1.0)).xyz;
 		if (any(lessThan(uv_local, vec3(0.0, -1.0, 0.0))) || any(greaterThan(uv_local, vec3(1.0)))) {
 			continue; //out of decal
@@ -1602,9 +1618,9 @@ void main() {
 				} else {
 					decal_orm = textureLod(sampler2D(decal_atlas, decal_sampler), uv_local.xz * decals.data[decal_index].orm_rect.zw + decals.data[decal_index].orm_rect.xy, 0.0).xyz;
 				}
-				ao = half(mix(float(ao), decal_orm.r, decal_albedo.a));
-				roughness = half(mix(float(roughness), decal_orm.g, decal_albedo.a));
-				metallic = half(mix(float(metallic), decal_orm.b, decal_albedo.a));
+				ao = half(decal_blend_orm(float(ao), decal_orm.r, decal_albedo.a, (decal_mask >> 20u) & 3u));
+				roughness = half(decal_blend_orm(float(roughness), decal_orm.g, decal_albedo.a, (decal_mask >> 22u) & 3u));
+				metallic = half(decal_blend_orm(float(metallic), decal_orm.b, decal_albedo.a, (decal_mask >> 24u) & 3u));
 			}
 		}
 

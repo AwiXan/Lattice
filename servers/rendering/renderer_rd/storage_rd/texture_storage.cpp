@@ -3812,6 +3812,43 @@ void TextureStorage::decal_set_normal_fade(RID p_decal, float p_fade) {
 	decal->normal_fade = p_fade;
 }
 
+void TextureStorage::decal_set_orm_blend_modes(RID p_decal, RSE::DecalORMBlendMode p_ao_mode, RSE::DecalORMBlendMode p_roughness_mode, RSE::DecalORMBlendMode p_metallic_mode) {
+	Decal *decal = decal_owner.get_or_null(p_decal);
+	ERR_FAIL_NULL(decal);
+	decal->ao_blend_mode = p_ao_mode;
+	decal->roughness_blend_mode = p_roughness_mode;
+	decal->metallic_blend_mode = p_metallic_mode;
+}
+
+void TextureStorage::decal_set_target_instances(RID p_decal, bool p_enabled, const Vector<RID> &p_instances) {
+	Decal *decal = decal_owner.get_or_null(p_decal);
+	ERR_FAIL_NULL(decal);
+	decal->target_filter_enabled = p_enabled;
+	decal->target_instance_ids.clear();
+	if (!p_enabled) {
+		return;
+	}
+	for (int i = 0; i < p_instances.size(); i++) {
+		if (decal->target_instance_ids.size() >= 31) {
+			break;
+		}
+		if (!p_instances[i].is_valid()) {
+			continue;
+		}
+		const uint32_t uid = p_instances[i].get_local_index() + 1u;
+		bool exists = false;
+		for (uint32_t j = 0; j < decal->target_instance_ids.size(); j++) {
+			if (decal->target_instance_ids[j] == uid) {
+				exists = true;
+				break;
+			}
+		}
+		if (!exists) {
+			decal->target_instance_ids.push_back(uid);
+		}
+	}
+}
+
 void TextureStorage::decal_atlas_mark_dirty_on_texture(RID p_texture) {
 	if (decal_atlas.textures.has(p_texture)) {
 		//belongs to decal atlas..
@@ -4350,7 +4387,17 @@ void TextureStorage::update_decal_buffer(const PagedArray<RID> &p_decals, const 
 		dd.modulate[3] = modulate.a * fade;
 		dd.emission_energy = decal->emission_energy * fade;
 		dd.albedo_mix = decal->albedo_mix;
-		dd.mask = decal->cull_mask;
+		const uint32_t target_count = MIN(uint32_t(decal->target_instance_ids.size()), 31u);
+		dd.mask = (decal->cull_mask & 0xFFFFFu) |
+				((uint32_t(decal->ao_blend_mode) & 3u) << 20u) |
+				((uint32_t(decal->roughness_blend_mode) & 3u) << 22u) |
+				((uint32_t(decal->metallic_blend_mode) & 3u) << 24u) |
+				((decal->target_filter_enabled ? 1u : 0u) << 26u) |
+				((target_count & 31u) << 27u);
+		memset(dd.target_ids, 0, sizeof(dd.target_ids));
+		if (decal->target_filter_enabled && target_count > 0u) {
+			memcpy(dd.target_ids, decal->target_instance_ids.ptr(), target_count * sizeof(uint32_t));
+		}
 		dd.upper_fade = decal->upper_fade;
 		dd.lower_fade = decal->lower_fade;
 

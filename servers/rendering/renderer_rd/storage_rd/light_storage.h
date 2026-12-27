@@ -68,6 +68,7 @@ public:
 		RD::DataFormat format = RD::DATA_FORMAT_MAX;
 		bool valid = false;
 		uint64_t generation = 0;
+		uint64_t light_version = 0;
 		Projection projection;
 		Transform3D transform;
 		float zfar = 0.0;

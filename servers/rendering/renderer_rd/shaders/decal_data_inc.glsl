@@ -14,4 +14,16 @@ struct DecalData {
 	mat3x4 normal_xform;
 	vec3 normal;
 	float normal_fade;
+	uvec4 target_ids[8];
 };
+
+float decal_blend_orm(float base_val, float decal_val, float alpha, uint mode) {
+	if (mode == 1u) {
+		return clamp(base_val + decal_val * alpha, 0.0, 1.0);
+	} else if (mode == 2u) {
+		return mix(base_val, base_val * decal_val, alpha);
+	} else if (mode == 3u) {
+		return clamp(base_val - decal_val * alpha, 0.0, 1.0);
+	}
+	return mix(base_val, decal_val, alpha);
+}

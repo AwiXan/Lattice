@@ -223,6 +223,7 @@ void SceneShaderForwardClustered::ShaderData::set_code(const String &p_code) {
 	uses_orm_texture = gen_code.uses_orm_texture;
 	uses_emission_texture = gen_code.uses_emission_texture;
 	uses_velocity_texture = gen_code.uses_velocity_texture;
+	uses_ao_texture = gen_code.uses_ao_texture;
 	uses_vertex_time = gen_code.uses_vertex_time;
 	uses_fragment_time = gen_code.uses_fragment_time;
 	uses_normal |= uses_normal_map;
@@ -283,7 +284,7 @@ bool SceneShaderForwardClustered::ShaderData::casts_shadows() const {
 	if (casts_colored_shadows) {
 		return true;
 	}
-	bool has_read_screen_alpha = uses_screen_texture || uses_depth_texture || uses_normal_texture;
+	bool has_read_screen_alpha = uses_screen_texture || uses_depth_texture || uses_normal_texture || uses_ao_texture;
 	bool has_base_alpha = (uses_alpha && (!uses_alpha_clip || uses_alpha_antialiasing)) || has_read_screen_alpha;
 	bool has_alpha = has_base_alpha || uses_blend_alpha;
 

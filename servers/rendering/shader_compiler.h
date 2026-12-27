@@ -94,6 +94,7 @@ public:
 		bool uses_orm_texture = false;
 		bool uses_emission_texture = false;
 		bool uses_velocity_texture = false;
+		bool uses_ao_texture = false;
 	};
 
 	struct DefaultIdentifierActions {

@@ -80,6 +80,16 @@ public:
 		KIND_TRIGGER_CHANCE,
 		KIND_TRIGGER_COOLDOWN,
 		KIND_TRIGGER_REPEAT,
+		KIND_FLOAT_CONSTANT,
+		KIND_MATH,
+		KIND_MATH_FUNC,
+		KIND_CLAMP,
+		KIND_LERP,
+		KIND_COMPARE,
+		KIND_SELECT,
+		KIND_GAIN,
+		KIND_REMAP,
+		KIND_EQUALIZER,
 	};
 
 	struct CompiledParam {
@@ -107,9 +117,10 @@ public:
 		int16_t out_trigger_slot = -1;
 
 		static constexpr int MAX_AUDIO_INPUTS = AudioStreamDynamicNode::MAX_DYNAMIC_INPUTS;
-		static constexpr int MAX_SCALAR_INPUTS = 4;
+		static constexpr int MAX_SCALAR_INPUTS = 10;
 		static constexpr int MAX_TRIG_INPUTS = 2;
 		static constexpr int MAX_TRIG_FANIN = 4;
+		static constexpr int MAX_EQ_BANDS = AudioStreamDynamicNodeEqualizer::MAX_EQ_BANDS;
 
 		int16_t in_audio_bufs[MAX_AUDIO_INPUTS] = { -1, -1, -1, -1, -1, -1, -1, -1 };
 		int16_t in_audio_src_exec[MAX_AUDIO_INPUTS] = { -1, -1, -1, -1, -1, -1, -1, -1 };
@@ -125,12 +136,17 @@ public:
 		int32_t int_param = 0;
 		bool flag0 = false;
 		bool flag1 = false;
+		bool respect_import_loop = true;
 		float fparams[8] = {};
 		float extra_param = 0.0f;
 		float steal_fade_ms = 2.5f;
 		uint8_t max_voices = 1;
 		uint8_t voice_steal_mode = 0;
 		int32_t voice_pool_offset = -1;
+		int32_t eq_pool_offset = -1;
+		float eq_freqs[MAX_EQ_BANDS] = {};
+		float eq_q[MAX_EQ_BANDS] = {};
+		float eq_gains_db[MAX_EQ_BANDS] = {};
 		float array_floats[MAX_AUDIO_INPUTS] = {};
 		Vector2 blend2d_points[MAX_AUDIO_INPUTS] = {};
 		uint32_t case_hashes[MAX_AUDIO_INPUTS] = {};
@@ -158,6 +174,7 @@ public:
 		int num_str_slots = 0;
 		int num_trigger_slots = 0;
 		int num_voice_slots = 0;
+		int num_eq_bands = 0;
 
 		bool has_finite_voice_nodes = false;
 		bool auto_stop_when_silent = true;
@@ -260,6 +277,12 @@ public:
 	// Presets & clear
 	void clear_graph();
 	void apply_preset(PresetType p_preset);
+
+	// Live sync snapshot serialization (pure-Variant for EngineDebugger IPC)
+	Dictionary export_live_snapshot() const;
+	bool apply_live_snapshot(const Dictionary &p_snapshot);
+	static void register_debugger_capture();
+	static void unregister_debugger_capture();
 
 	// Fast AudioStreamPlayback -> PCM16 converter for OpenAL VAStreamSource
 	static PackedByteArray mix_playback_to_pcm16(const Ref<AudioStreamPlayback> &p_playback, int p_frames, bool p_mono = true, float p_rate_scale = 1.0f);

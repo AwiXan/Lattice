@@ -48,6 +48,19 @@ void initialize_audio_stream_dynamic_module(ModuleInitializationLevel p_level) {
 		GDREGISTER_CLASS(AudioStreamDynamicNodeTriggerChance);
 		GDREGISTER_CLASS(AudioStreamDynamicNodeTriggerCooldown);
 		GDREGISTER_CLASS(AudioStreamDynamicNodeTriggerRepeat);
+
+		GDREGISTER_CLASS(AudioStreamDynamicNodeFloatConstant);
+		GDREGISTER_CLASS(AudioStreamDynamicNodeMath);
+		GDREGISTER_CLASS(AudioStreamDynamicNodeMathFunc);
+		GDREGISTER_CLASS(AudioStreamDynamicNodeClamp);
+		GDREGISTER_CLASS(AudioStreamDynamicNodeLerp);
+		GDREGISTER_CLASS(AudioStreamDynamicNodeCompare);
+		GDREGISTER_CLASS(AudioStreamDynamicNodeSelect);
+		GDREGISTER_CLASS(AudioStreamDynamicNodeGain);
+		GDREGISTER_CLASS(AudioStreamDynamicNodeRemap);
+		GDREGISTER_CLASS(AudioStreamDynamicNodeEqualizer);
+
+		AudioStreamDynamic::register_debugger_capture();
 	}
 #ifdef TOOLS_ENABLED
 	if (p_level == MODULE_INITIALIZATION_LEVEL_EDITOR) {
@@ -58,6 +71,7 @@ void initialize_audio_stream_dynamic_module(ModuleInitializationLevel p_level) {
 
 void uninitialize_audio_stream_dynamic_module(ModuleInitializationLevel p_level) {
 	if (p_level == MODULE_INITIALIZATION_LEVEL_SCENE) {
+		AudioStreamDynamic::unregister_debugger_capture();
 		DynamicPcmCache::clear();
 	}
 }

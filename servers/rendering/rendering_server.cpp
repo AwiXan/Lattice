@@ -112,6 +112,16 @@ void RenderingServer::_mesh_precompile_pipelines_bind(RID p_mesh, const TypedArr
 	}
 	mesh_precompile_pipelines(p_mesh, materials);
 }
+
+void RenderingServer::_decal_set_target_instances_bind(RID p_decal, bool p_enabled, const TypedArray<RID> &p_instances) {
+	Vector<RID> instances;
+	instances.resize(p_instances.size());
+	RID *w = instances.ptrw();
+	for (int i = 0; i < p_instances.size(); i++) {
+		w[i] = p_instances[i];
+	}
+	decal_set_target_instances(p_decal, p_enabled, instances);
+}
 RenderingServer *(*RenderingServer::create_func)() = nullptr;
 
 RSE::GIResolution RenderingServer::gi_get_project_resolution() {
@@ -2742,6 +2752,8 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("decal_set_distance_fade", "decal", "enabled", "begin", "length"), &RenderingServer::decal_set_distance_fade);
 	ClassDB::bind_method(D_METHOD("decal_set_fade", "decal", "above", "below"), &RenderingServer::decal_set_fade);
 	ClassDB::bind_method(D_METHOD("decal_set_normal_fade", "decal", "fade"), &RenderingServer::decal_set_normal_fade);
+	ClassDB::bind_method(D_METHOD("decal_set_orm_blend_modes", "decal", "ao_mode", "roughness_mode", "metallic_mode"), &RenderingServer::decal_set_orm_blend_modes);
+	ClassDB::bind_method(D_METHOD("decal_set_target_instances", "decal", "enabled", "instances"), &RenderingServer::_decal_set_target_instances_bind);
 
 	ClassDB::bind_method(D_METHOD("decals_set_filter", "filter"), &RenderingServer::decals_set_filter);
 
@@ -2750,6 +2762,12 @@ void RenderingServer::_bind_methods() {
 	BIND_ENUM_CONSTANT(RSE::DECAL_TEXTURE_ORM);
 	BIND_ENUM_CONSTANT(RSE::DECAL_TEXTURE_EMISSION);
 	BIND_ENUM_CONSTANT(RSE::DECAL_TEXTURE_MAX);
+
+	BIND_ENUM_CONSTANT(RSE::DECAL_ORM_BLEND_MIX);
+	BIND_ENUM_CONSTANT(RSE::DECAL_ORM_BLEND_ADD);
+	BIND_ENUM_CONSTANT(RSE::DECAL_ORM_BLEND_MULTIPLY);
+	BIND_ENUM_CONSTANT(RSE::DECAL_ORM_BLEND_SUBTRACT);
+	BIND_ENUM_CONSTANT(RSE::DECAL_ORM_BLEND_MAX);
 
 	BIND_ENUM_CONSTANT(RSE::DECAL_FILTER_NEAREST);
 	BIND_ENUM_CONSTANT(RSE::DECAL_FILTER_LINEAR);
@@ -3331,6 +3349,7 @@ void RenderingServer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("scenario_set_fallback_environment", "scenario", "environment"), &RenderingServer::scenario_set_fallback_environment);
 	ClassDB::bind_method(D_METHOD("scenario_set_camera_attributes", "scenario", "effects"), &RenderingServer::scenario_set_camera_attributes);
 	ClassDB::bind_method(D_METHOD("scenario_set_compositor", "scenario", "compositor"), &RenderingServer::scenario_set_compositor);
+	ClassDB::bind_method(D_METHOD("scenario_get_pending_reflection_probe_count", "scenario"), &RenderingServer::scenario_get_pending_reflection_probe_count);
 
 	/* INSTANCE */
 
@@ -3806,7 +3825,7 @@ void RenderingServer::init() {
 
 	GLOBAL_DEF("rendering/lights_and_shadows/contact_shadow/enabled", false);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/contact_shadow/shadow_length", PROPERTY_HINT_ENUM, "Short (Fast),Medium (Average),Long (Slow)"), 1);
-	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/lights_and_shadows/contact_shadow/surface_thickness", PROPERTY_HINT_RANGE, "0.001,0.1,0.001"), 0.01);
+	GLOBAL_DEF(PropertyInfo(Variant::FLOAT, "rendering/lights_and_shadows/contact_shadow/surface_thickness", PROPERTY_HINT_RANGE, "0.001,0.2,0.001"), 0.035);
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/contact_shadow/max_positional_lights", PROPERTY_HINT_RANGE, "0,16,1"), 4);
 
 	GLOBAL_DEF(PropertyInfo(Variant::INT, "rendering/lights_and_shadows/directional_shadow/size", PROPERTY_HINT_RANGE, "256,16384"), 4096);

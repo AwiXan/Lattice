@@ -134,6 +134,8 @@ public:
 	virtual void decal_set_distance_fade(RID p_decal, bool p_enabled, float p_begin, float p_length) = 0;
 	virtual void decal_set_fade(RID p_decal, float p_above, float p_below) = 0;
 	virtual void decal_set_normal_fade(RID p_decal, float p_fade) = 0;
+	virtual void decal_set_orm_blend_modes(RID p_decal, RSE::DecalORMBlendMode p_ao_mode, RSE::DecalORMBlendMode p_roughness_mode, RSE::DecalORMBlendMode p_metallic_mode) = 0;
+	virtual void decal_set_target_instances(RID p_decal, bool p_enabled, const Vector<RID> &p_instances) = 0;
 
 	virtual AABB decal_get_aabb(RID p_decal) const = 0;
 	virtual uint32_t decal_get_cull_mask(RID p_decal) const = 0;

@@ -2265,6 +2265,10 @@ void RenderForwardMobile::_fill_instance_data(RenderListType p_render_list, uint
 #endif
 
 		instance_data.set_compressed_aabb(surface_aabb);
+		{
+			uint32_t decal_uid = inst->decal_target_id;
+			memcpy(&instance_data.compressed_aabb_position[3], &decal_uid, sizeof(uint32_t));
+		}
 		instance_data.material_feedback_index = material_feedback_index;
 		instance_data.set_uv_scale(uv_scale);
 

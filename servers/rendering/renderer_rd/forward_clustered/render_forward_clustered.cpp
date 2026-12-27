@@ -925,7 +925,7 @@ void RenderForwardClustered::SceneState::grow_instance_buffer(RenderListType p_r
 	}
 }
 
-void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, int *p_render_info, uint32_t p_offset, int32_t p_max_elements, bool p_update_buffer) {
+void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, int *p_render_info, uint32_t p_offset, int32_t p_max_elements, bool p_update_buffer, bool p_is_shadow_pass) {
 	RenderList *rl = &render_list[p_render_list];
 	uint32_t element_total = p_max_elements >= 0 ? uint32_t(p_max_elements) : rl->elements.size();
 
@@ -990,6 +990,10 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 #endif
 
 		instance_data.set_compressed_aabb(surface->cached_aabb);
+		{
+			uint32_t decal_uid = inst->decal_target_id;
+			memcpy(&instance_data.compressed_aabb_position[3], &decal_uid, sizeof(uint32_t));
+		}
 		instance_data.material_feedback_index = material_feedback_index;
 		instance_data.set_uv_scale(surface->cached_uv_scale);
 
@@ -997,7 +1001,30 @@ void RenderForwardClustered::_fill_instance_data(RenderListType p_render_list, i
 
 		const bool cant_repeat = instance_data.flags & INSTANCE_DATA_FLAG_MULTIMESH || inst->mesh_instance.is_valid();
 
-		if (prev_surface != nullptr && !cant_repeat && prev_surface->sort.sort_key1 == surface->sort.sort_key1 && prev_surface->sort.sort_key2 == surface->sort.sort_key2 && prev_surface->uses_lightmap_specular == surface->uses_lightmap_specular && prev_surface->owner->using_area_lights == inst->using_area_lights && inst->mirror == prev_surface->owner->mirror && repeats < RenderElementInfo::MAX_REPEATS) {
+		bool can_repeat = false;
+		if (prev_surface != nullptr && !cant_repeat && repeats < RenderElementInfo::MAX_REPEATS) {
+			if (p_is_shadow_pass) {
+				can_repeat = prev_surface->surface_shadow == surface->surface_shadow &&
+						prev_surface->sort.lod_index == surface->sort.lod_index &&
+						prev_surface->shader_shadow == surface->shader_shadow &&
+						prev_surface->material_uniform_set_shadow == surface->material_uniform_set_shadow &&
+						prev_surface->primitive == surface->primitive &&
+						((prev_surface->flags ^ surface->flags) & GeometryInstanceSurfaceDataCache::FLAG_USES_DOUBLE_SIDED_SHADOWS) == 0 &&
+						prev_surface->owner->mirror == inst->mirror &&
+						prev_surface->owner->base_flags == inst->base_flags &&
+						prev_surface->owner->transforms_uniform_set == inst->transforms_uniform_set &&
+						prev_surface->owner->instance_count == 1 &&
+						inst->instance_count == 1;
+			} else {
+				can_repeat = prev_surface->sort.sort_key1 == surface->sort.sort_key1 &&
+						prev_surface->sort.sort_key2 == surface->sort.sort_key2 &&
+						prev_surface->uses_lightmap_specular == surface->uses_lightmap_specular &&
+						prev_surface->owner->using_area_lights == inst->using_area_lights &&
+						inst->mirror == prev_surface->owner->mirror;
+			}
+		}
+
+		if (can_repeat) {
 			//this element is the same as the previous one, count repeats to draw it using instancing
 			repeats++;
 		} else {
@@ -1675,9 +1702,12 @@ void RenderForwardClustered::_choose_positional_sscs_lights(RenderDataRD *p_rend
 		if (type == RSE::LIGHT_DIRECTIONAL || !light_storage->light_has_shadow(base) || !light_storage->light_get_allow_contact_shadows(base)) {
 			continue;
 		}
+		if (!light_storage->light_instance_is_shadow_visible_at_position(light_instance, camera)) {
+			continue;
+		}
 		const Vector3 origin = light_storage->light_instance_get_base_transform(light_instance).origin;
 		const float range = light_storage->light_get_param(base, RSE::LIGHT_PARAM_RANGE);
-		candidates.push_back({ light_instance, MAX(0.0f, float(camera.distance_to(origin)) - range) });
+		candidates.push_back({ light_instance, float(camera.distance_to(origin)) - range });
 	}
 	candidates.sort();
 	for (uint32_t i = 0; i < candidates.size() && i < uint32_t(max_lights); i++) {
@@ -3304,13 +3334,13 @@ void RenderForwardClustered::_render_shadow_pass(RID p_light, RID p_shadow_atlas
 		}
 		bool clear_region = p_clear_region;
 		bool open_pass = p_open_pass;
-		if (p_static && p_static->cache_static && (p_static->static_instances.size() > 0 || cache_hit) && (light_type == RSE::LIGHT_OMNI || light_type == RSE::LIGHT_SPOT)) {
+		if (p_static && p_static->cache_static && (p_static->static_instances.size() > 0 || cache_hit) && (light_type == RSE::LIGHT_OMNI || light_type == RSE::LIGHT_SPOT || light_type == RSE::LIGHT_AREA)) {
 			// The region's still casters from the light's cache; the rest
 			// over them, without clearing it again.
 			_render_positional_static_cached(p_light, p_pass, p_static->static_instances, p_static->static_generation, render_fb, atlas_rect, light_storage->shadow_atlas_get_texture(p_shadow_atlas), Size2i(light_storage->shadow_atlas_get_size(p_shadow_atlas), light_storage->shadow_atlas_get_size(p_shadow_atlas)), light_projection, light_transform, zfar, reverse_cull_face, using_dual_paraboloid, using_dual_paraboloid_flip, use_pancake, flip_y, p_lod_distance_multiplier, p_screen_mesh_lod_threshold, p_render_info, p_viewport_size, p_main_cam_transform);
 			clear_region = false;
 			open_pass = false;
-		} else if (p_static && p_static->cache_static && (light_type == RSE::LIGHT_OMNI || light_type == RSE::LIGHT_SPOT)) {
+		} else if (p_static && p_static->cache_static && (light_type == RSE::LIGHT_OMNI || light_type == RSE::LIGHT_SPOT || light_type == RSE::LIGHT_AREA)) {
 			light_storage->light_instance_invalidate_shadow_cache(p_light, p_pass);
 		}
 		//render shadow
@@ -3478,7 +3508,7 @@ bool RenderForwardClustered::shadow_cache_probe_positional(RID p_light, RID p_sh
 
 	RID base = light_storage->light_instance_get_base_light(p_light);
 	const RSE::LightType light_type = light_storage->light_get_type(base);
-	if (light_type != RSE::LIGHT_OMNI && light_type != RSE::LIGHT_SPOT) {
+	if (light_type != RSE::LIGHT_OMNI && light_type != RSE::LIGHT_SPOT && light_type != RSE::LIGHT_AREA) {
 		return false;
 	}
 
@@ -3493,7 +3523,10 @@ bool RenderForwardClustered::shadow_cache_probe_positional(RID p_light, RID p_sh
 
 	Size2i expected_size;
 	RD::DataFormat expected_format = RD::DATA_FORMAT_MAX;
-	if (light_type == RSE::LIGHT_OMNI && light_storage->light_omni_get_shadow_mode(base) == RSE::LIGHT_OMNI_SHADOW_CUBE) {
+	const bool is_cube = ((light_type == RSE::LIGHT_OMNI && light_storage->light_omni_get_shadow_mode(base) == RSE::LIGHT_OMNI_SHADOW_CUBE) ||
+								 (light_type == RSE::LIGHT_AREA && light_storage->light_area_get_shadow_mode(base) == RSE::LIGHT_AREA_SHADOW_CUBE)) &&
+			light_storage->light_instances_can_render_shadow_cube();
+	if (is_cube) {
 		int cube_size = shadow_size / 2;
 		if (cube_size <= 0) {
 			return false;
@@ -3521,7 +3554,7 @@ bool RenderForwardClustered::shadow_cache_probe_positional(RID p_light, RID p_sh
 		return false;
 	}
 
-	return cache->generation == p_static_generation && cache->pancake == p_use_pancake && cache->dual_paraboloid == p_use_dp && cache->dual_paraboloid_flip == p_use_dp_flip && cache->zfar == p_zfar && cache->projection == p_projection && cache->transform == p_transform;
+	return cache->generation == p_static_generation && cache->light_version == light_storage->light_get_version(base) && cache->pancake == p_use_pancake && cache->dual_paraboloid == p_use_dp && cache->dual_paraboloid_flip == p_use_dp_flip && cache->zfar == p_zfar && cache->projection == p_projection && cache->transform == p_transform;
 }
 
 void RenderForwardClustered::_render_directional_static_cached(RID p_light, int p_pass, const PagedArray<RenderGeometryInstance *> &p_static_instances, uint64_t p_generation, RID p_atlas_fb, const Rect2i &p_atlas_rect, const Projection &p_projection, const Transform3D &p_transform, float p_zfar, bool p_reverse_cull_face, bool p_use_pancake, bool p_flip_y, float p_lod_distance_multiplier, float p_screen_mesh_lod_threshold, RenderingServerTypes::RenderInfo *p_render_info, const Size2i &p_viewport_size, const Transform3D &p_main_cam_transform) {
@@ -3617,7 +3650,8 @@ void RenderForwardClustered::_render_positional_static_cached(RID p_light, int p
 		return;
 	}
 
-	const bool reuse = cache->valid && cache->generation == p_generation && cache->pancake == p_use_pancake && cache->dual_paraboloid == p_use_dp && cache->dual_paraboloid_flip == p_use_dp_flip && cache->zfar == p_zfar && cache->projection == p_projection && cache->transform == p_transform;
+	const uint64_t light_version = light_storage->light_get_version(light_storage->light_instance_get_base_light(p_light));
+	const bool reuse = cache->valid && cache->generation == p_generation && cache->light_version == light_version && cache->pancake == p_use_pancake && cache->dual_paraboloid == p_use_dp && cache->dual_paraboloid_flip == p_use_dp_flip && cache->zfar == p_zfar && cache->projection == p_projection && cache->transform == p_transform;
 	if (reuse) {
 		_render_shadow_copy(cache->texture, p_rect.size, p_fb, p_rect, Vector2i());
 		return;
@@ -3629,6 +3663,7 @@ void RenderForwardClustered::_render_positional_static_cached(RID p_light, int p
 
 	cache->valid = true;
 	cache->generation = p_generation;
+	cache->light_version = light_version;
 	cache->projection = p_projection;
 	cache->transform = p_transform;
 	cache->zfar = p_zfar;
@@ -3699,8 +3734,13 @@ void RenderForwardClustered::_render_shadow_append(RID p_framebuffer, const Page
 	if (pass_mode == PASS_MODE_SHADOW_COLORED && render_list_size == 0) {
 		return;
 	}
-	render_list[RENDER_LIST_SECONDARY].sort_by_key_range(render_list_from, render_list_size);
-	_fill_instance_data(RENDER_LIST_SECONDARY, p_render_info ? p_render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_SHADOW] : (int *)nullptr, render_list_from, render_list_size, false);
+	const bool dedup_shadow = (pass_mode == PASS_MODE_SHADOW || pass_mode == PASS_MODE_SHADOW_DP);
+	if (dedup_shadow) {
+		render_list[RENDER_LIST_SECONDARY].sort_by_shadow_key_range(render_list_from, render_list_size);
+	} else {
+		render_list[RENDER_LIST_SECONDARY].sort_by_key_range(render_list_from, render_list_size);
+	}
+	_fill_instance_data(RENDER_LIST_SECONDARY, p_render_info ? p_render_info->info[RSE::VIEWPORT_RENDER_INFO_TYPE_SHADOW] : (int *)nullptr, render_list_from, render_list_size, false, dedup_shadow);
 
 	{
 		//regular forward for now
@@ -4539,7 +4579,7 @@ RID RenderForwardClustered::_setup_render_pass_uniform_set(RenderListType p_rend
 		u.binding = 27;
 		u.uniform_type = RD::UNIFORM_TYPE_TEXTURE;
 		RID aot = rb.is_valid() && rb->has_texture(RB_SCOPE_SSAO, RB_FINAL) ? rb->get_texture(RB_SCOPE_SSAO, RB_FINAL) : RID();
-		RID texture = aot.is_valid() ? aot : texture_storage->texture_rd_get_default(is_multiview ? RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_BLACK : RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_BLACK);
+		RID texture = aot.is_valid() ? aot : texture_storage->texture_rd_get_default(is_multiview ? RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_2D_ARRAY_WHITE : RendererRD::TextureStorage::DEFAULT_RD_TEXTURE_WHITE);
 		u.append_id(texture);
 		uniforms.push_back(u);
 	}

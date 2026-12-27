@@ -530,7 +530,7 @@ private:
 	void _render_list(RenderingDevice::DrawListID p_draw_list, RenderingDevice::FramebufferFormatID p_framebuffer_Format, RenderListParameters *p_params, uint32_t p_from_element, uint32_t p_to_element);
 	void _render_list_with_draw_list(RenderListParameters *p_params, RID p_framebuffer, BitField<RD::DrawFlags> p_draw_flags = RD::DRAW_DEFAULT_ALL, const Vector<Color> &p_clear_color_values = Vector<Color>(), float p_clear_depth_value = 0.0, uint32_t p_clear_stencil_value = 0, const Rect2 &p_region = Rect2());
 
-	void _fill_instance_data(RenderListType p_render_list, int *p_render_info = nullptr, uint32_t p_offset = 0, int32_t p_max_elements = -1, bool p_update_buffer = true);
+	void _fill_instance_data(RenderListType p_render_list, int *p_render_info = nullptr, uint32_t p_offset = 0, int32_t p_max_elements = -1, bool p_update_buffer = true, bool p_is_shadow_pass = false);
 	void _fill_render_list(RenderListType p_render_list, const RenderDataRD *p_render_data, PassMode p_pass_mode, bool p_using_hddagi = false, bool p_using_opaque_gi = false, bool p_using_motion_pass = false, bool p_append = false);
 
 	HashMap<Size2i, RID> hddagi_framebuffer_size_cache;
@@ -862,6 +862,124 @@ private:
 
 		void sort_by_key_range(uint32_t p_from, uint32_t p_size) {
 			_sort_by_key_radix(elements.ptr() + p_from, p_size);
+		}
+
+		_FORCE_INLINE_ static void _compute_shadow_sort_keys(const GeometryInstanceSurfaceDataCache *p_el, uint64_t &r_k1, uint64_t &r_k2) {
+			const bool shared = (p_el->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_SHARED_SHADOW_MATERIAL) != 0;
+			const uint64_t double_sided = (p_el->flags & GeometryInstanceSurfaceDataCache::FLAG_USES_DOUBLE_SIDED_SHADOWS) ? 1ULL : 0ULL;
+			const uint64_t mirror = p_el->owner->mirror ? 1ULL : 0ULL;
+			r_k1 = (uint64_t(p_el->sort.geometry_id) << 18) |
+					(uint64_t(p_el->sort.surface_index) << 10) |
+					(uint64_t(p_el->sort.lod_index) << 2) |
+					(double_sided << 1) |
+					mirror;
+			if (shared) {
+				r_k2 = 0;
+			} else {
+				const uint64_t mat_id = (uint64_t(p_el->sort.material_id_hi) << 24) | uint64_t(p_el->sort.material_id_lo);
+				r_k2 = (1ULL << 63) | (uint64_t(p_el->sort.shader_id & 0x7FFFFFFF) << 32) | mat_id;
+			}
+		}
+
+		struct SortByShadowKey {
+			_FORCE_INLINE_ bool operator()(const GeometryInstanceSurfaceDataCache *A, const GeometryInstanceSurfaceDataCache *B) const {
+				uint64_t ak1, ak2, bk1, bk2;
+				_compute_shadow_sort_keys(A, ak1, ak2);
+				_compute_shadow_sort_keys(B, bk1, bk2);
+				return (ak2 == bk2) ? (ak1 < bk1) : (ak2 < bk2);
+			}
+		};
+
+		static void _sort_by_shadow_key_radix(GeometryInstanceSurfaceDataCache **p_elements, uint32_t p_size) {
+			if (p_size < 64) {
+				SortArray<GeometryInstanceSurfaceDataCache *, SortByShadowKey> sorter;
+				sorter.sort(p_elements, p_size);
+				return;
+			}
+
+			struct RadixEntry {
+				uint64_t key1;
+				uint64_t key2;
+				GeometryInstanceSurfaceDataCache *ptr;
+			};
+
+			thread_local LocalVector<RadixEntry> buf_a;
+			thread_local LocalVector<RadixEntry> buf_b;
+			buf_a.resize(p_size);
+			buf_b.resize(p_size);
+
+			uint32_t hist[16][256];
+			memset(hist, 0, sizeof(hist));
+
+			RadixEntry *src = buf_a.ptr();
+			RadixEntry *dst = buf_b.ptr();
+
+			for (uint32_t i = 0; i < p_size; i++) {
+				GeometryInstanceSurfaceDataCache *el = p_elements[i];
+				uint64_t k1, k2;
+				_compute_shadow_sort_keys(el, k1, k2);
+				src[i].key1 = k1;
+				src[i].key2 = k2;
+				src[i].ptr = el;
+
+				hist[0][(k1 >> 0) & 0xFF]++;
+				hist[1][(k1 >> 8) & 0xFF]++;
+				hist[2][(k1 >> 16) & 0xFF]++;
+				hist[3][(k1 >> 24) & 0xFF]++;
+				hist[4][(k1 >> 32) & 0xFF]++;
+				hist[5][(k1 >> 40) & 0xFF]++;
+				hist[6][(k1 >> 48) & 0xFF]++;
+				hist[7][(k1 >> 56) & 0xFF]++;
+				hist[8][(k2 >> 0) & 0xFF]++;
+				hist[9][(k2 >> 8) & 0xFF]++;
+				hist[10][(k2 >> 16) & 0xFF]++;
+				hist[11][(k2 >> 24) & 0xFF]++;
+				hist[12][(k2 >> 32) & 0xFF]++;
+				hist[13][(k2 >> 40) & 0xFF]++;
+				hist[14][(k2 >> 48) & 0xFF]++;
+				hist[15][(k2 >> 56) & 0xFF]++;
+			}
+
+			for (uint32_t pass = 0; pass < 16; pass++) {
+				uint32_t *h = hist[pass];
+				const uint32_t shift = (pass & 7) * 8;
+				const uint64_t first_key = (pass < 8) ? src[0].key1 : src[0].key2;
+				const uint32_t first_bucket = (first_key >> shift) & 0xFF;
+				if (h[first_bucket] == p_size) {
+					continue;
+				}
+
+				uint32_t sum = 0;
+				for (uint32_t b = 0; b < 256; b++) {
+					uint32_t c = h[b];
+					h[b] = sum;
+					sum += c;
+				}
+
+				if (pass < 8) {
+					for (uint32_t i = 0; i < p_size; i++) {
+						uint32_t bucket = (src[i].key1 >> shift) & 0xFF;
+						dst[h[bucket]++] = src[i];
+					}
+				} else {
+					for (uint32_t i = 0; i < p_size; i++) {
+						uint32_t bucket = (src[i].key2 >> shift) & 0xFF;
+						dst[h[bucket]++] = src[i];
+					}
+				}
+
+				RadixEntry *tmp = src;
+				src = dst;
+				dst = tmp;
+			}
+
+			for (uint32_t i = 0; i < p_size; i++) {
+				p_elements[i] = src[i].ptr;
+			}
+		}
+
+		void sort_by_shadow_key_range(uint32_t p_from, uint32_t p_size) {
+			_sort_by_shadow_key_radix(elements.ptr() + p_from, p_size);
 		}
 
 		struct SortByDepth {

@@ -582,6 +582,8 @@ public:
 	FUNC4(decal_set_distance_fade, RID, bool, float, float)
 	FUNC3(decal_set_fade, RID, float, float)
 	FUNC2(decal_set_normal_fade, RID, float)
+	FUNC4(decal_set_orm_blend_modes, RID, RSE::DecalORMBlendMode, RSE::DecalORMBlendMode, RSE::DecalORMBlendMode)
+	FUNC3(decal_set_target_instances, RID, bool, const Vector<RID> &)
 
 	/* BAKED LIGHT API */
 
@@ -951,6 +953,7 @@ public:
 	FUNC2(scenario_set_camera_attributes, RID, RID)
 	FUNC2(scenario_set_fallback_environment, RID, RID)
 	FUNC2(scenario_set_compositor, RID, RID)
+	FUNC1R(int, scenario_get_pending_reflection_probe_count, RID)
 
 	/* INSTANCING API */
 	FUNCRIDSPLIT(instance)

@@ -213,6 +213,10 @@ void AudioStreamDynamicNodeWavePlayer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_loop"), &AudioStreamDynamicNodeWavePlayer::get_loop);
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "loop"), "set_loop", "get_loop");
 
+	ClassDB::bind_method(D_METHOD("set_respect_import_loop", "respect"), &AudioStreamDynamicNodeWavePlayer::set_respect_import_loop);
+	ClassDB::bind_method(D_METHOD("get_respect_import_loop"), &AudioStreamDynamicNodeWavePlayer::get_respect_import_loop);
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "respect_import_loop"), "set_respect_import_loop", "get_respect_import_loop");
+
 	ClassDB::bind_method(D_METHOD("set_pitch_scale", "pitch"), &AudioStreamDynamicNodeWavePlayer::set_pitch_scale);
 	ClassDB::bind_method(D_METHOD("get_pitch_scale"), &AudioStreamDynamicNodeWavePlayer::get_pitch_scale);
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "pitch_scale", PROPERTY_HINT_RANGE, "0.05,4.0,0.01,or_greater"), "set_pitch_scale", "get_pitch_scale");
@@ -269,6 +273,11 @@ void AudioStreamDynamicNodeWavePlayer::set_stream(const Ref<AudioStream> &p_stre
 
 void AudioStreamDynamicNodeWavePlayer::set_loop(bool p_loop) {
 	loop = p_loop;
+	emit_changed();
+}
+
+void AudioStreamDynamicNodeWavePlayer::set_respect_import_loop(bool p_respect) {
+	respect_import_loop = p_respect;
 	emit_changed();
 }
 
@@ -406,6 +415,10 @@ void AudioStreamDynamicNodeRandomContainer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_loop"), &AudioStreamDynamicNodeRandomContainer::get_loop);
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "loop"), "set_loop", "get_loop");
 
+	ClassDB::bind_method(D_METHOD("set_respect_import_loop", "respect"), &AudioStreamDynamicNodeRandomContainer::set_respect_import_loop);
+	ClassDB::bind_method(D_METHOD("get_respect_import_loop"), &AudioStreamDynamicNodeRandomContainer::get_respect_import_loop);
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "respect_import_loop"), "set_respect_import_loop", "get_respect_import_loop");
+
 	ClassDB::bind_method(D_METHOD("set_play_on_start", "play"), &AudioStreamDynamicNodeRandomContainer::set_play_on_start);
 	ClassDB::bind_method(D_METHOD("get_play_on_start"), &AudioStreamDynamicNodeRandomContainer::get_play_on_start);
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "play_on_start"), "set_play_on_start", "get_play_on_start");
@@ -496,6 +509,11 @@ float AudioStreamDynamicNodeRandomContainer::get_gain_max_db() const {
 
 void AudioStreamDynamicNodeRandomContainer::set_loop(bool p_loop) {
 	loop = p_loop;
+	emit_changed();
+}
+
+void AudioStreamDynamicNodeRandomContainer::set_respect_import_loop(bool p_respect) {
+	respect_import_loop = p_respect;
 	emit_changed();
 }
 
@@ -719,6 +737,10 @@ void AudioStreamDynamicNodeStitchPlayer::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_gain"), &AudioStreamDynamicNodeStitchPlayer::get_gain);
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "gain", PROPERTY_HINT_RANGE, "0.0,2.0,0.01,or_greater"), "set_gain", "get_gain");
 
+	ClassDB::bind_method(D_METHOD("set_respect_import_loop", "respect"), &AudioStreamDynamicNodeStitchPlayer::set_respect_import_loop);
+	ClassDB::bind_method(D_METHOD("get_respect_import_loop"), &AudioStreamDynamicNodeStitchPlayer::get_respect_import_loop);
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "respect_import_loop"), "set_respect_import_loop", "get_respect_import_loop");
+
 	ClassDB::bind_method(D_METHOD("set_play_on_start", "play"), &AudioStreamDynamicNodeStitchPlayer::set_play_on_start);
 	ClassDB::bind_method(D_METHOD("get_play_on_start"), &AudioStreamDynamicNodeStitchPlayer::get_play_on_start);
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "play_on_start"), "set_play_on_start", "get_play_on_start");
@@ -751,6 +773,11 @@ void AudioStreamDynamicNodeStitchPlayer::set_pitch_scale(float p_pitch) {
 
 void AudioStreamDynamicNodeStitchPlayer::set_gain(float p_gain) {
 	gain = MAX(0.0f, p_gain);
+	emit_changed();
+}
+
+void AudioStreamDynamicNodeStitchPlayer::set_respect_import_loop(bool p_respect) {
+	respect_import_loop = p_respect;
 	emit_changed();
 }
 
@@ -1314,11 +1341,19 @@ String AudioStreamDynamicNodeDistortion::get_input_port_name(int p_port) const {
 void AudioStreamDynamicNodeDistortion::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_drive_mode", "mode"), &AudioStreamDynamicNodeDistortion::set_drive_mode);
 	ClassDB::bind_method(D_METHOD("get_drive_mode"), &AudioStreamDynamicNodeDistortion::get_drive_mode);
-	ADD_PROPERTY(PropertyInfo(Variant::INT, "drive_mode", PROPERTY_HINT_ENUM, "Tanh,Atan,HardClip,Fold"), "set_drive_mode", "get_drive_mode");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "drive_mode", PROPERTY_HINT_ENUM, "Tanh (Soft Tape),ATan (Diode),Hard Clip,Wavefold,Overdrive (Tube),Waveshape,Bitcrush (Lo-Fi)"), "set_drive_mode", "get_drive_mode");
 
 	ClassDB::bind_method(D_METHOD("set_drive", "drive"), &AudioStreamDynamicNodeDistortion::set_drive);
 	ClassDB::bind_method(D_METHOD("get_drive"), &AudioStreamDynamicNodeDistortion::get_drive);
-	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "drive", PROPERTY_HINT_RANGE, "0.1,20.0,0.05"), "set_drive", "get_drive");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "drive", PROPERTY_HINT_RANGE, "0.0,1.0,0.01,or_greater"), "set_drive", "get_drive");
+
+	ClassDB::bind_method(D_METHOD("set_pre_gain_db", "db"), &AudioStreamDynamicNodeDistortion::set_pre_gain_db);
+	ClassDB::bind_method(D_METHOD("get_pre_gain_db"), &AudioStreamDynamicNodeDistortion::get_pre_gain_db);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "pre_gain_db", PROPERTY_HINT_RANGE, "-24.0,48.0,0.5,suffix:dB"), "set_pre_gain_db", "get_pre_gain_db");
+
+	ClassDB::bind_method(D_METHOD("set_tone_hz", "hz"), &AudioStreamDynamicNodeDistortion::set_tone_hz);
+	ClassDB::bind_method(D_METHOD("get_tone_hz"), &AudioStreamDynamicNodeDistortion::get_tone_hz);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "tone_hz", PROPERTY_HINT_RANGE, "200.0,20000.0,10.0,exp,suffix:Hz"), "set_tone_hz", "get_tone_hz");
 
 	ClassDB::bind_method(D_METHOD("set_mix", "mix"), &AudioStreamDynamicNodeDistortion::set_mix);
 	ClassDB::bind_method(D_METHOD("get_mix"), &AudioStreamDynamicNodeDistortion::get_mix);
@@ -1328,10 +1363,25 @@ void AudioStreamDynamicNodeDistortion::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_output_gain"), &AudioStreamDynamicNodeDistortion::get_output_gain);
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "output_gain", PROPERTY_HINT_RANGE, "0.0,2.0,0.01"), "set_output_gain", "get_output_gain");
 
+	ClassDB::bind_method(D_METHOD("set_auto_gain", "enable"), &AudioStreamDynamicNodeDistortion::set_auto_gain);
+	ClassDB::bind_method(D_METHOD("get_auto_gain"), &AudioStreamDynamicNodeDistortion::get_auto_gain);
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "auto_gain"), "set_auto_gain", "get_auto_gain");
+
+	ClassDB::bind_method(D_METHOD("set_bit_depth", "bits"), &AudioStreamDynamicNodeDistortion::set_bit_depth);
+	ClassDB::bind_method(D_METHOD("get_bit_depth"), &AudioStreamDynamicNodeDistortion::get_bit_depth);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "bit_depth", PROPERTY_HINT_RANGE, "1.0,16.0,0.5,suffix:bit"), "set_bit_depth", "get_bit_depth");
+
+	ClassDB::bind_method(D_METHOD("set_downsample_hz", "hz"), &AudioStreamDynamicNodeDistortion::set_downsample_hz);
+	ClassDB::bind_method(D_METHOD("get_downsample_hz"), &AudioStreamDynamicNodeDistortion::get_downsample_hz);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "downsample_hz", PROPERTY_HINT_RANGE, "500.0,48000.0,50.0,exp,suffix:Hz"), "set_downsample_hz", "get_downsample_hz");
+
 	BIND_ENUM_CONSTANT(DRIVE_TANH);
 	BIND_ENUM_CONSTANT(DRIVE_ATAN);
 	BIND_ENUM_CONSTANT(DRIVE_HARD_CLIP);
 	BIND_ENUM_CONSTANT(DRIVE_FOLD);
+	BIND_ENUM_CONSTANT(DRIVE_OVERDRIVE);
+	BIND_ENUM_CONSTANT(DRIVE_WAVESHAPE);
+	BIND_ENUM_CONSTANT(DRIVE_BITCRUSH);
 }
 
 void AudioStreamDynamicNodeDistortion::set_drive_mode(DriveMode p_mode) {
@@ -1340,7 +1390,17 @@ void AudioStreamDynamicNodeDistortion::set_drive_mode(DriveMode p_mode) {
 }
 
 void AudioStreamDynamicNodeDistortion::set_drive(float p_drive) {
-	drive = CLAMP(p_drive, 0.01f, 100.0f);
+	drive = CLAMP(p_drive, 0.0f, 10.0f);
+	emit_changed();
+}
+
+void AudioStreamDynamicNodeDistortion::set_pre_gain_db(float p_db) {
+	pre_gain_db = CLAMP(p_db, -24.0f, 48.0f);
+	emit_changed();
+}
+
+void AudioStreamDynamicNodeDistortion::set_tone_hz(float p_hz) {
+	tone_hz = CLAMP(p_hz, 200.0f, 20000.0f);
 	emit_changed();
 }
 
@@ -1351,6 +1411,21 @@ void AudioStreamDynamicNodeDistortion::set_mix(float p_mix) {
 
 void AudioStreamDynamicNodeDistortion::set_output_gain(float p_gain) {
 	output_gain = MAX(0.0f, p_gain);
+	emit_changed();
+}
+
+void AudioStreamDynamicNodeDistortion::set_auto_gain(bool p_enable) {
+	auto_gain = p_enable;
+	emit_changed();
+}
+
+void AudioStreamDynamicNodeDistortion::set_bit_depth(float p_bits) {
+	bit_depth = CLAMP(p_bits, 1.0f, 16.0f);
+	emit_changed();
+}
+
+void AudioStreamDynamicNodeDistortion::set_downsample_hz(float p_hz) {
+	downsample_hz = CLAMP(p_hz, 500.0f, 48000.0f);
 	emit_changed();
 }
 
@@ -1524,5 +1599,560 @@ void AudioStreamDynamicNodeTriggerRepeat::set_interval_jitter(float p_jitter) {
 
 void AudioStreamDynamicNodeTriggerRepeat::set_fire_on_enable(bool p_enable) {
 	fire_on_enable = p_enable;
+	emit_changed();
+}
+
+// 27. FloatConstant
+void AudioStreamDynamicNodeFloatConstant::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("set_value", "value"), &AudioStreamDynamicNodeFloatConstant::set_value);
+	ClassDB::bind_method(D_METHOD("get_value"), &AudioStreamDynamicNodeFloatConstant::get_value);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "value"), "set_value", "get_value");
+}
+
+void AudioStreamDynamicNodeFloatConstant::set_value(float p_val) {
+	value = p_val;
+	emit_changed();
+}
+
+// 28. Math
+void AudioStreamDynamicNodeMath::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("set_operation", "operation"), &AudioStreamDynamicNodeMath::set_operation);
+	ClassDB::bind_method(D_METHOD("get_operation"), &AudioStreamDynamicNodeMath::get_operation);
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "operation", PROPERTY_HINT_ENUM, "Add (+),Subtract (-),Multiply (*),Divide (/),Power (^),Modulo (%),Min,Max"), "set_operation", "get_operation");
+
+	ClassDB::bind_method(D_METHOD("set_default_a", "value"), &AudioStreamDynamicNodeMath::set_default_a);
+	ClassDB::bind_method(D_METHOD("get_default_a"), &AudioStreamDynamicNodeMath::get_default_a);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "default_a"), "set_default_a", "get_default_a");
+
+	ClassDB::bind_method(D_METHOD("set_default_b", "value"), &AudioStreamDynamicNodeMath::set_default_b);
+	ClassDB::bind_method(D_METHOD("get_default_b"), &AudioStreamDynamicNodeMath::get_default_b);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "default_b"), "set_default_b", "get_default_b");
+
+	BIND_ENUM_CONSTANT(OP_ADD);
+	BIND_ENUM_CONSTANT(OP_SUBTRACT);
+	BIND_ENUM_CONSTANT(OP_MULTIPLY);
+	BIND_ENUM_CONSTANT(OP_DIVIDE);
+	BIND_ENUM_CONSTANT(OP_POWER);
+	BIND_ENUM_CONSTANT(OP_MODULO);
+	BIND_ENUM_CONSTANT(OP_MIN);
+	BIND_ENUM_CONSTANT(OP_MAX);
+}
+
+void AudioStreamDynamicNodeMath::set_operation(Operation p_op) {
+	operation = p_op;
+	emit_changed();
+}
+
+void AudioStreamDynamicNodeMath::set_default_a(float p_val) {
+	default_a = p_val;
+	emit_changed();
+}
+
+void AudioStreamDynamicNodeMath::set_default_b(float p_val) {
+	default_b = p_val;
+	emit_changed();
+}
+
+// 29. MathFunc
+void AudioStreamDynamicNodeMathFunc::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("set_function", "function"), &AudioStreamDynamicNodeMathFunc::set_function);
+	ClassDB::bind_method(D_METHOD("get_function"), &AudioStreamDynamicNodeMathFunc::get_function);
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "function", PROPERTY_HINT_ENUM, "Abs,Negate (-x),One Minus (1-x),Sqrt,Square (x^2),Sin,Cos,Floor,Ceil,Round,Fract,Sign,Exp,Log,dB to Linear,Linear to dB,Semitones to Pitch"), "set_function", "get_function");
+
+	ClassDB::bind_method(D_METHOD("set_default_value", "value"), &AudioStreamDynamicNodeMathFunc::set_default_value);
+	ClassDB::bind_method(D_METHOD("get_default_value"), &AudioStreamDynamicNodeMathFunc::get_default_value);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "default_value"), "set_default_value", "get_default_value");
+
+	BIND_ENUM_CONSTANT(FUNC_ABS);
+	BIND_ENUM_CONSTANT(FUNC_NEGATE);
+	BIND_ENUM_CONSTANT(FUNC_ONE_MINUS);
+	BIND_ENUM_CONSTANT(FUNC_SQRT);
+	BIND_ENUM_CONSTANT(FUNC_SQUARE);
+	BIND_ENUM_CONSTANT(FUNC_SIN);
+	BIND_ENUM_CONSTANT(FUNC_COS);
+	BIND_ENUM_CONSTANT(FUNC_FLOOR);
+	BIND_ENUM_CONSTANT(FUNC_CEIL);
+	BIND_ENUM_CONSTANT(FUNC_ROUND);
+	BIND_ENUM_CONSTANT(FUNC_FRACT);
+	BIND_ENUM_CONSTANT(FUNC_SIGN);
+	BIND_ENUM_CONSTANT(FUNC_EXP);
+	BIND_ENUM_CONSTANT(FUNC_LOG);
+	BIND_ENUM_CONSTANT(FUNC_DB_TO_LINEAR);
+	BIND_ENUM_CONSTANT(FUNC_LINEAR_TO_DB);
+	BIND_ENUM_CONSTANT(FUNC_SEMITONES_TO_PITCH);
+}
+
+void AudioStreamDynamicNodeMathFunc::set_function(Function p_func) {
+	function = p_func;
+	emit_changed();
+}
+
+void AudioStreamDynamicNodeMathFunc::set_default_value(float p_val) {
+	default_value = p_val;
+	emit_changed();
+}
+
+// 30. Clamp
+String AudioStreamDynamicNodeClamp::get_input_port_name(int p_port) const {
+	switch (p_port) {
+		case 0:
+			return "value";
+		case 1:
+			return "min";
+		case 2:
+			return "max";
+		default:
+			return String();
+	}
+}
+
+void AudioStreamDynamicNodeClamp::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("set_default_value", "value"), &AudioStreamDynamicNodeClamp::set_default_value);
+	ClassDB::bind_method(D_METHOD("get_default_value"), &AudioStreamDynamicNodeClamp::get_default_value);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "default_value"), "set_default_value", "get_default_value");
+
+	ClassDB::bind_method(D_METHOD("set_min_value", "min"), &AudioStreamDynamicNodeClamp::set_min_value);
+	ClassDB::bind_method(D_METHOD("get_min_value"), &AudioStreamDynamicNodeClamp::get_min_value);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "min_value"), "set_min_value", "get_min_value");
+
+	ClassDB::bind_method(D_METHOD("set_max_value", "max"), &AudioStreamDynamicNodeClamp::set_max_value);
+	ClassDB::bind_method(D_METHOD("get_max_value"), &AudioStreamDynamicNodeClamp::get_max_value);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "max_value"), "set_max_value", "get_max_value");
+}
+
+void AudioStreamDynamicNodeClamp::set_default_value(float p_val) {
+	default_value = p_val;
+	emit_changed();
+}
+
+void AudioStreamDynamicNodeClamp::set_min_value(float p_min) {
+	min_value = p_min;
+	emit_changed();
+}
+
+void AudioStreamDynamicNodeClamp::set_max_value(float p_max) {
+	max_value = p_max;
+	emit_changed();
+}
+
+// 31. Lerp
+String AudioStreamDynamicNodeLerp::get_input_port_name(int p_port) const {
+	switch (p_port) {
+		case 0:
+			return "a";
+		case 1:
+			return "b";
+		case 2:
+			return (mode == MODE_LERP) ? "t" : "value";
+		default:
+			return String();
+	}
+}
+
+void AudioStreamDynamicNodeLerp::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("set_mode", "mode"), &AudioStreamDynamicNodeLerp::set_mode);
+	ClassDB::bind_method(D_METHOD("get_mode"), &AudioStreamDynamicNodeLerp::get_mode);
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "mode", PROPERTY_HINT_ENUM, "Lerp,Inverse Lerp,Smoothstep"), "set_mode", "get_mode");
+
+	ClassDB::bind_method(D_METHOD("set_default_a", "value"), &AudioStreamDynamicNodeLerp::set_default_a);
+	ClassDB::bind_method(D_METHOD("get_default_a"), &AudioStreamDynamicNodeLerp::get_default_a);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "default_a"), "set_default_a", "get_default_a");
+
+	ClassDB::bind_method(D_METHOD("set_default_b", "value"), &AudioStreamDynamicNodeLerp::set_default_b);
+	ClassDB::bind_method(D_METHOD("get_default_b"), &AudioStreamDynamicNodeLerp::get_default_b);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "default_b"), "set_default_b", "get_default_b");
+
+	ClassDB::bind_method(D_METHOD("set_default_t", "value"), &AudioStreamDynamicNodeLerp::set_default_t);
+	ClassDB::bind_method(D_METHOD("get_default_t"), &AudioStreamDynamicNodeLerp::get_default_t);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "default_t"), "set_default_t", "get_default_t");
+
+	ClassDB::bind_method(D_METHOD("set_clamp_result", "clamp"), &AudioStreamDynamicNodeLerp::set_clamp_result);
+	ClassDB::bind_method(D_METHOD("get_clamp_result"), &AudioStreamDynamicNodeLerp::get_clamp_result);
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "clamp_result"), "set_clamp_result", "get_clamp_result");
+
+	BIND_ENUM_CONSTANT(MODE_LERP);
+	BIND_ENUM_CONSTANT(MODE_INVERSE_LERP);
+	BIND_ENUM_CONSTANT(MODE_SMOOTHSTEP);
+}
+
+void AudioStreamDynamicNodeLerp::set_mode(Mode p_mode) {
+	mode = p_mode;
+	emit_changed();
+}
+
+void AudioStreamDynamicNodeLerp::set_default_a(float p_val) {
+	default_a = p_val;
+	emit_changed();
+}
+
+void AudioStreamDynamicNodeLerp::set_default_b(float p_val) {
+	default_b = p_val;
+	emit_changed();
+}
+
+void AudioStreamDynamicNodeLerp::set_default_t(float p_val) {
+	default_t = p_val;
+	emit_changed();
+}
+
+void AudioStreamDynamicNodeLerp::set_clamp_result(bool p_clamp) {
+	clamp_result = p_clamp;
+	emit_changed();
+}
+
+// 32. Compare
+void AudioStreamDynamicNodeCompare::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("set_comparison", "comparison"), &AudioStreamDynamicNodeCompare::set_comparison);
+	ClassDB::bind_method(D_METHOD("get_comparison"), &AudioStreamDynamicNodeCompare::get_comparison);
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "comparison", PROPERTY_HINT_ENUM, "Greater (>),Greater Equal (>=),Less (<),Less Equal (<=),Equal (==),Not Equal (!=)"), "set_comparison", "get_comparison");
+
+	ClassDB::bind_method(D_METHOD("set_default_a", "value"), &AudioStreamDynamicNodeCompare::set_default_a);
+	ClassDB::bind_method(D_METHOD("get_default_a"), &AudioStreamDynamicNodeCompare::get_default_a);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "default_a"), "set_default_a", "get_default_a");
+
+	ClassDB::bind_method(D_METHOD("set_default_b", "value"), &AudioStreamDynamicNodeCompare::set_default_b);
+	ClassDB::bind_method(D_METHOD("get_default_b"), &AudioStreamDynamicNodeCompare::get_default_b);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "default_b"), "set_default_b", "get_default_b");
+
+	BIND_ENUM_CONSTANT(CMP_GREATER);
+	BIND_ENUM_CONSTANT(CMP_GREATER_EQUAL);
+	BIND_ENUM_CONSTANT(CMP_LESS);
+	BIND_ENUM_CONSTANT(CMP_LESS_EQUAL);
+	BIND_ENUM_CONSTANT(CMP_EQUAL);
+	BIND_ENUM_CONSTANT(CMP_NOT_EQUAL);
+}
+
+void AudioStreamDynamicNodeCompare::set_comparison(Comparison p_cmp) {
+	comparison = p_cmp;
+	emit_changed();
+}
+
+void AudioStreamDynamicNodeCompare::set_default_a(float p_val) {
+	default_a = p_val;
+	emit_changed();
+}
+
+void AudioStreamDynamicNodeCompare::set_default_b(float p_val) {
+	default_b = p_val;
+	emit_changed();
+}
+
+// 33. Select Float
+String AudioStreamDynamicNodeSelect::get_input_port_name(int p_port) const {
+	switch (p_port) {
+		case 0:
+			return "condition";
+		case 1:
+			return "on_true";
+		case 2:
+			return "on_false";
+		default:
+			return String();
+	}
+}
+
+void AudioStreamDynamicNodeSelect::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("set_default_condition", "condition"), &AudioStreamDynamicNodeSelect::set_default_condition);
+	ClassDB::bind_method(D_METHOD("get_default_condition"), &AudioStreamDynamicNodeSelect::get_default_condition);
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "default_condition"), "set_default_condition", "get_default_condition");
+
+	ClassDB::bind_method(D_METHOD("set_default_true", "value"), &AudioStreamDynamicNodeSelect::set_default_true);
+	ClassDB::bind_method(D_METHOD("get_default_true"), &AudioStreamDynamicNodeSelect::get_default_true);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "default_true"), "set_default_true", "get_default_true");
+
+	ClassDB::bind_method(D_METHOD("set_default_false", "value"), &AudioStreamDynamicNodeSelect::set_default_false);
+	ClassDB::bind_method(D_METHOD("get_default_false"), &AudioStreamDynamicNodeSelect::get_default_false);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "default_false"), "set_default_false", "get_default_false");
+}
+
+void AudioStreamDynamicNodeSelect::set_default_condition(bool p_cond) {
+	default_condition = p_cond;
+	emit_changed();
+}
+
+void AudioStreamDynamicNodeSelect::set_default_true(float p_val) {
+	default_true = p_val;
+	emit_changed();
+}
+
+void AudioStreamDynamicNodeSelect::set_default_false(float p_val) {
+	default_false = p_val;
+	emit_changed();
+}
+
+// 34. Gain
+void AudioStreamDynamicNodeGain::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("set_gain", "gain"), &AudioStreamDynamicNodeGain::set_gain);
+	ClassDB::bind_method(D_METHOD("get_gain"), &AudioStreamDynamicNodeGain::get_gain);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "gain", PROPERTY_HINT_RANGE, "0.0,4.0,0.01,or_greater"), "set_gain", "get_gain");
+}
+
+void AudioStreamDynamicNodeGain::set_gain(float p_gain) {
+	gain = MAX(0.0f, p_gain);
+	emit_changed();
+}
+
+// 35. Remap
+String AudioStreamDynamicNodeRemap::get_input_port_name(int p_port) const {
+	switch (p_port) {
+		case 0:
+			return "Value";
+		case 1:
+			return "In Min";
+		case 2:
+			return "In Max";
+		case 3:
+			return "Out Min";
+		case 4:
+			return "Out Max";
+		default:
+			return String();
+	}
+}
+
+void AudioStreamDynamicNodeRemap::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("set_in_min", "in_min"), &AudioStreamDynamicNodeRemap::set_in_min);
+	ClassDB::bind_method(D_METHOD("get_in_min"), &AudioStreamDynamicNodeRemap::get_in_min);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "in_min"), "set_in_min", "get_in_min");
+
+	ClassDB::bind_method(D_METHOD("set_in_max", "in_max"), &AudioStreamDynamicNodeRemap::set_in_max);
+	ClassDB::bind_method(D_METHOD("get_in_max"), &AudioStreamDynamicNodeRemap::get_in_max);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "in_max"), "set_in_max", "get_in_max");
+
+	ClassDB::bind_method(D_METHOD("set_out_min", "out_min"), &AudioStreamDynamicNodeRemap::set_out_min);
+	ClassDB::bind_method(D_METHOD("get_out_min"), &AudioStreamDynamicNodeRemap::get_out_min);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "out_min"), "set_out_min", "get_out_min");
+
+	ClassDB::bind_method(D_METHOD("set_out_max", "out_max"), &AudioStreamDynamicNodeRemap::set_out_max);
+	ClassDB::bind_method(D_METHOD("get_out_max"), &AudioStreamDynamicNodeRemap::get_out_max);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "out_max"), "set_out_max", "get_out_max");
+
+	ClassDB::bind_method(D_METHOD("set_clamp_result", "clamp"), &AudioStreamDynamicNodeRemap::set_clamp_result);
+	ClassDB::bind_method(D_METHOD("get_clamp_result"), &AudioStreamDynamicNodeRemap::get_clamp_result);
+	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "clamp_result"), "set_clamp_result", "get_clamp_result");
+}
+
+void AudioStreamDynamicNodeRemap::set_in_min(float p_val) {
+	in_min = p_val;
+	emit_changed();
+}
+
+void AudioStreamDynamicNodeRemap::set_in_max(float p_val) {
+	in_max = p_val;
+	emit_changed();
+}
+
+void AudioStreamDynamicNodeRemap::set_out_min(float p_val) {
+	out_min = p_val;
+	emit_changed();
+}
+
+void AudioStreamDynamicNodeRemap::set_out_max(float p_val) {
+	out_max = p_val;
+	emit_changed();
+}
+
+void AudioStreamDynamicNodeRemap::set_clamp_result(bool p_clamp) {
+	clamp_result = p_clamp;
+	emit_changed();
+}
+
+// 36. Equalizer
+static String _format_eq_hz(float p_hz) {
+	if (p_hz >= 1000.0f) {
+		return vformat("%.1fk", p_hz / 1000.0f);
+	}
+	return vformat("%dHz", (int)Math::round(p_hz));
+}
+
+AudioStreamDynamicNodeEqualizer::AudioStreamDynamicNodeEqualizer() {
+	divider_frequencies = compute_default_dividers(band_count);
+	band_gains_db.resize(band_count);
+	for (int i = 0; i < band_count; i++) {
+		band_gains_db.write[i] = 0.0f;
+	}
+}
+
+PackedFloat32Array AudioStreamDynamicNodeEqualizer::compute_default_dividers(int p_band_count) {
+	const int bc = CLAMP(p_band_count, 2, MAX_EQ_BANDS);
+	PackedFloat32Array divs;
+	divs.resize(bc - 1);
+	constexpr double f_min = 60.0;
+	constexpr double f_max = 12000.0;
+	for (int i = 0; i < bc - 1; i++) {
+		const double t = (double)(i + 1) / (double)bc;
+		divs.write[i] = (float)Math::round(f_min * std::pow(f_max / f_min, t));
+	}
+	return divs;
+}
+
+PackedFloat32Array AudioStreamDynamicNodeEqualizer::_sanitize_dividers(const PackedFloat32Array &p_freqs) {
+	PackedFloat32Array out = p_freqs;
+	for (int i = 0; i < out.size(); i++) {
+		out.write[i] = CLAMP(out[i], 30.0f, 18000.0f);
+	}
+	// Simple insertion sort (at most 9 elements)
+	for (int i = 1; i < out.size(); i++) {
+		const float key = out[i];
+		int j = i - 1;
+		while (j >= 0 && out[j] > key) {
+			out.write[j + 1] = out[j];
+			j--;
+		}
+		out.write[j + 1] = key;
+	}
+	// Enforce minimum logarithmic spacing
+	for (int i = 1; i < out.size(); i++) {
+		out.write[i] = CLAMP(MAX(out[i], out[i - 1] * 1.12f), 30.0f, 18000.0f);
+	}
+	return out;
+}
+
+String AudioStreamDynamicNodeEqualizer::get_input_port_name(int p_port) const {
+	if (p_port == 0) {
+		return "audio";
+	}
+	const int b = p_port - 1;
+	if (b < 0 || b >= band_count) {
+		return String();
+	}
+	const PackedFloat32Array divs = (divider_frequencies.size() == band_count - 1) ? divider_frequencies : compute_default_dividers(band_count);
+	if (b == 0) {
+		return "<" + _format_eq_hz(divs[0]);
+	}
+	if (b == band_count - 1) {
+		return ">" + _format_eq_hz(divs[band_count - 2]);
+	}
+	return vformat("%s-%s", _format_eq_hz(divs[b - 1]), _format_eq_hz(divs[b]));
+}
+
+void AudioStreamDynamicNodeEqualizer::_bind_methods() {
+	ClassDB::bind_method(D_METHOD("set_band_count", "count"), &AudioStreamDynamicNodeEqualizer::set_band_count);
+	ClassDB::bind_method(D_METHOD("get_band_count"), &AudioStreamDynamicNodeEqualizer::get_band_count);
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "band_count", PROPERTY_HINT_RANGE, "2,10,1"), "set_band_count", "get_band_count");
+
+	ClassDB::bind_method(D_METHOD("set_divider_frequencies", "frequencies"), &AudioStreamDynamicNodeEqualizer::set_divider_frequencies);
+	ClassDB::bind_method(D_METHOD("get_divider_frequencies"), &AudioStreamDynamicNodeEqualizer::get_divider_frequencies);
+	ADD_PROPERTY(PropertyInfo(Variant::PACKED_FLOAT32_ARRAY, "divider_frequencies"), "set_divider_frequencies", "get_divider_frequencies");
+
+	ClassDB::bind_method(D_METHOD("set_band_gains_db", "gains_db"), &AudioStreamDynamicNodeEqualizer::set_band_gains_db);
+	ClassDB::bind_method(D_METHOD("get_band_gains_db"), &AudioStreamDynamicNodeEqualizer::get_band_gains_db);
+	ADD_PROPERTY(PropertyInfo(Variant::PACKED_FLOAT32_ARRAY, "band_gains_db"), "set_band_gains_db", "get_band_gains_db");
+
+	ClassDB::bind_method(D_METHOD("set_band_gain_db", "band", "db"), &AudioStreamDynamicNodeEqualizer::set_band_gain_db);
+	ClassDB::bind_method(D_METHOD("get_band_gain_db", "band"), &AudioStreamDynamicNodeEqualizer::get_band_gain_db);
+
+	ClassDB::bind_method(D_METHOD("set_divider_frequency", "index", "hz"), &AudioStreamDynamicNodeEqualizer::set_divider_frequency);
+	ClassDB::bind_method(D_METHOD("get_divider_frequency", "index"), &AudioStreamDynamicNodeEqualizer::get_divider_frequency);
+
+	ClassDB::bind_method(D_METHOD("reset_default_dividers"), &AudioStreamDynamicNodeEqualizer::reset_default_dividers);
+	ClassDB::bind_method(D_METHOD("reset_flat"), &AudioStreamDynamicNodeEqualizer::reset_flat);
+
+	ClassDB::bind_method(D_METHOD("set_mix", "mix"), &AudioStreamDynamicNodeEqualizer::set_mix);
+	ClassDB::bind_method(D_METHOD("get_mix"), &AudioStreamDynamicNodeEqualizer::get_mix);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "mix", PROPERTY_HINT_RANGE, "0.0,1.0,0.01"), "set_mix", "get_mix");
+
+	ClassDB::bind_method(D_METHOD("set_output_gain", "gain"), &AudioStreamDynamicNodeEqualizer::set_output_gain);
+	ClassDB::bind_method(D_METHOD("get_output_gain"), &AudioStreamDynamicNodeEqualizer::get_output_gain);
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "output_gain", PROPERTY_HINT_RANGE, "0.0,2.0,0.01"), "set_output_gain", "get_output_gain");
+
+	BIND_CONSTANT(MAX_EQ_BANDS);
+}
+
+void AudioStreamDynamicNodeEqualizer::set_band_count(int p_count) {
+	const int clamped = CLAMP(p_count, 2, MAX_EQ_BANDS);
+	if (band_count == clamped && divider_frequencies.size() == clamped - 1 && band_gains_db.size() == clamped) {
+		return;
+	}
+	band_count = clamped;
+	if (band_gains_db.size() != band_count) {
+		const int old_sz = band_gains_db.size();
+		band_gains_db.resize(band_count);
+		for (int i = old_sz; i < band_count; i++) {
+			band_gains_db.write[i] = 0.0f;
+		}
+	}
+	if (divider_frequencies.size() != band_count - 1) {
+		divider_frequencies = compute_default_dividers(band_count);
+	}
+	notify_property_list_changed();
+	emit_changed();
+}
+
+void AudioStreamDynamicNodeEqualizer::set_divider_frequencies(const PackedFloat32Array &p_freqs) {
+	divider_frequencies = _sanitize_dividers(p_freqs);
+	emit_changed();
+}
+
+void AudioStreamDynamicNodeEqualizer::set_band_gains_db(const PackedFloat32Array &p_gains) {
+	band_gains_db = p_gains;
+	for (int i = 0; i < band_gains_db.size(); i++) {
+		band_gains_db.write[i] = CLAMP(band_gains_db[i], -24.0f, 24.0f);
+	}
+	emit_changed();
+}
+
+void AudioStreamDynamicNodeEqualizer::set_band_gain_db(int p_band, float p_db) {
+	ERR_FAIL_INDEX(p_band, band_count);
+	if (band_gains_db.size() != band_count) {
+		const int old_sz = band_gains_db.size();
+		band_gains_db.resize(band_count);
+		for (int i = old_sz; i < band_count; i++) {
+			band_gains_db.write[i] = 0.0f;
+		}
+	}
+	band_gains_db.write[p_band] = CLAMP(p_db, -24.0f, 24.0f);
+	emit_changed();
+}
+
+float AudioStreamDynamicNodeEqualizer::get_band_gain_db(int p_band) const {
+	if (p_band < 0 || p_band >= band_gains_db.size()) {
+		return 0.0f;
+	}
+	return band_gains_db[p_band];
+}
+
+void AudioStreamDynamicNodeEqualizer::set_divider_frequency(int p_idx, float p_hz) {
+	ERR_FAIL_INDEX(p_idx, band_count - 1);
+	if (divider_frequencies.size() != band_count - 1) {
+		divider_frequencies = compute_default_dividers(band_count);
+	}
+	const float lo = (p_idx > 0) ? (divider_frequencies[p_idx - 1] * 1.12f) : 30.0f;
+	const float hi = (p_idx < band_count - 2) ? (divider_frequencies[p_idx + 1] / 1.12f) : 18000.0f;
+	divider_frequencies.write[p_idx] = CLAMP(p_hz, lo, MAX(lo, hi));
+	emit_changed();
+}
+
+float AudioStreamDynamicNodeEqualizer::get_divider_frequency(int p_idx) const {
+	if (p_idx < 0 || p_idx >= band_count - 1) {
+		return 1000.0f;
+	}
+	if (divider_frequencies.size() == band_count - 1) {
+		return divider_frequencies[p_idx];
+	}
+	PackedFloat32Array defs = compute_default_dividers(band_count);
+	return p_idx < defs.size() ? defs[p_idx] : 1000.0f;
+}
+
+void AudioStreamDynamicNodeEqualizer::reset_default_dividers() {
+	divider_frequencies = compute_default_dividers(band_count);
+	emit_changed();
+}
+
+void AudioStreamDynamicNodeEqualizer::reset_flat() {
+	band_gains_db.resize(band_count);
+	for (int i = 0; i < band_count; i++) {
+		band_gains_db.write[i] = 0.0f;
+	}
+	emit_changed();
+}
+
+void AudioStreamDynamicNodeEqualizer::set_mix(float p_mix) {
+	mix = CLAMP(p_mix, 0.0f, 1.0f);
+	emit_changed();
+}
+
+void AudioStreamDynamicNodeEqualizer::set_output_gain(float p_gain) {
+	output_gain = MAX(0.0f, p_gain);
 	emit_changed();
 }

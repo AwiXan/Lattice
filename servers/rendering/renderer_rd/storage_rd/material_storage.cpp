@@ -763,7 +763,8 @@ void MaterialStorage::MaterialData::update_uniform_buffer(const HashMap<StringNa
 				E.value.hint == ShaderLanguage::ShaderNode::Uniform::HINT_ALBEDO_TEXTURE ||
 				E.value.hint == ShaderLanguage::ShaderNode::Uniform::HINT_ORM_TEXTURE ||
 				E.value.hint == ShaderLanguage::ShaderNode::Uniform::HINT_EMISSION_TEXTURE ||
-				E.value.hint == ShaderLanguage::ShaderNode::Uniform::HINT_VELOCITY_TEXTURE) {
+				E.value.hint == ShaderLanguage::ShaderNode::Uniform::HINT_VELOCITY_TEXTURE ||
+				E.value.hint == ShaderLanguage::ShaderNode::Uniform::HINT_AO_TEXTURE) {
 			continue;
 		}
 
@@ -907,7 +908,8 @@ void MaterialStorage::MaterialData::update_textures(const HashMap<StringName, Va
 				p_texture_uniforms[i].hint == ShaderLanguage::ShaderNode::Uniform::HINT_ALBEDO_TEXTURE ||
 				p_texture_uniforms[i].hint == ShaderLanguage::ShaderNode::Uniform::HINT_ORM_TEXTURE ||
 				p_texture_uniforms[i].hint == ShaderLanguage::ShaderNode::Uniform::HINT_EMISSION_TEXTURE ||
-				p_texture_uniforms[i].hint == ShaderLanguage::ShaderNode::Uniform::HINT_VELOCITY_TEXTURE) {
+				p_texture_uniforms[i].hint == ShaderLanguage::ShaderNode::Uniform::HINT_VELOCITY_TEXTURE ||
+				p_texture_uniforms[i].hint == ShaderLanguage::ShaderNode::Uniform::HINT_AO_TEXTURE) {
 			continue;
 		}
 

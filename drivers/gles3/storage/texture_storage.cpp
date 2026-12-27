@@ -2663,6 +2663,12 @@ void TextureStorage::decal_set_normal_fade(RID p_decal, float p_fade) {
 	decal->normal_fade = p_fade;
 }
 
+void TextureStorage::decal_set_orm_blend_modes(RID p_decal, RSE::DecalORMBlendMode p_ao_mode, RSE::DecalORMBlendMode p_roughness_mode, RSE::DecalORMBlendMode p_metallic_mode) {
+}
+
+void TextureStorage::decal_set_target_instances(RID p_decal, bool p_enabled, const Vector<RID> &p_instances) {
+}
+
 AABB TextureStorage::decal_get_aabb(RID p_decal) const {
 	Decal *decal = decal_owner.get_or_null(p_decal);
 	ERR_FAIL_NULL_V(decal, AABB());

@@ -216,6 +216,8 @@ macro_rules! __variant_type_id {
     (PackedInt32Array) => { $crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_PACKED_INT32_ARRAY };
     (packed_float32_array) => { $crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_PACKED_FLOAT32_ARRAY };
     (PackedFloat32Array) => { $crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_PACKED_FLOAT32_ARRAY };
+    (packed_vector2_array) => { $crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_PACKED_VECTOR2_ARRAY };
+    (PackedVector2Array) => { $crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_PACKED_VECTOR2_ARRAY };
     (packed_vector3_array) => { $crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_PACKED_VECTOR3_ARRAY };
     (PackedVector3Array) => { $crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_PACKED_VECTOR3_ARRAY };
     (variant) => { $crate::godot_ffi::GDEXTENSION_VARIANT_TYPE_NIL };
@@ -235,6 +237,8 @@ macro_rules! __default_arg {
     (PackedInt32Array) => { &[] as &[i32] };
     (packed_float32_array) => { &[] as &[f32] };
     (PackedFloat32Array) => { &[] as &[f32] };
+    (packed_vector2_array) => { &[] as &[[f32; 2]] };
+    (PackedVector2Array) => { &[] as &[[f32; 2]] };
     (packed_vector3_array) => { &[] as &[[f32; 3]] };
     (PackedVector3Array) => { &[] as &[[f32; 3]] };
     (variant) => { std::ptr::null() };
@@ -276,6 +280,8 @@ macro_rules! __unpack_arg {
     (PackedInt32Array, $arg:expr) => { $crate::godot_ffi::variant_packed_int32_array_as_slice($arg) };
     (packed_float32_array, $arg:expr) => { $crate::godot_ffi::variant_packed_float32_array_as_slice($arg) };
     (PackedFloat32Array, $arg:expr) => { $crate::godot_ffi::variant_packed_float32_array_as_slice($arg) };
+    (packed_vector2_array, $arg:expr) => { $crate::godot_ffi::variant_packed_vector2_array_as_slice($arg) };
+    (PackedVector2Array, $arg:expr) => { $crate::godot_ffi::variant_packed_vector2_array_as_slice($arg) };
     (packed_vector3_array, $arg:expr) => { $crate::godot_ffi::variant_packed_vector3_array_as_slice($arg) };
     (PackedVector3Array, $arg:expr) => { $crate::godot_ffi::variant_packed_vector3_array_as_slice($arg) };
     (variant, $arg:expr) => { $arg };
@@ -335,6 +341,36 @@ macro_rules! __pack_return {
     };
     (dictionary, $ret:expr, $val:expr) => {
         $crate::godot_ffi::IntoGodotDictionary::write_to_dictionary_variant($val, $ret);
+    };
+    (packed_byte_array, $ret:expr, $val:expr) => {
+        $crate::godot_ffi::variant_from_packed_byte_array($ret, ($val).as_ref());
+    };
+    (PackedByteArray, $ret:expr, $val:expr) => {
+        $crate::godot_ffi::variant_from_packed_byte_array($ret, ($val).as_ref());
+    };
+    (packed_int32_array, $ret:expr, $val:expr) => {
+        $crate::godot_ffi::variant_from_packed_int32_array($ret, ($val).as_ref());
+    };
+    (PackedInt32Array, $ret:expr, $val:expr) => {
+        $crate::godot_ffi::variant_from_packed_int32_array($ret, ($val).as_ref());
+    };
+    (packed_float32_array, $ret:expr, $val:expr) => {
+        $crate::godot_ffi::variant_from_packed_float32_array($ret, ($val).as_ref());
+    };
+    (PackedFloat32Array, $ret:expr, $val:expr) => {
+        $crate::godot_ffi::variant_from_packed_float32_array($ret, ($val).as_ref());
+    };
+    (packed_vector2_array, $ret:expr, $val:expr) => {
+        $crate::godot_ffi::variant_from_packed_vector2_array($ret, ($val).as_ref());
+    };
+    (PackedVector2Array, $ret:expr, $val:expr) => {
+        $crate::godot_ffi::variant_from_packed_vector2_array($ret, ($val).as_ref());
+    };
+    (packed_vector3_array, $ret:expr, $val:expr) => {
+        $crate::godot_ffi::variant_from_packed_vector3_array($ret, ($val).as_ref());
+    };
+    (PackedVector3Array, $ret:expr, $val:expr) => {
+        $crate::godot_ffi::variant_from_packed_vector3_array($ret, ($val).as_ref());
     };
     (void, $ret:expr, $val:expr) => { let _ = ($ret, $val); };
 }
@@ -453,6 +489,12 @@ macro_rules! __unpack_ptr_arg {
     (PackedFloat32Array, $ptr:expr, $_buf:expr) => {
         $crate::godot_ffi::packed_float32_array_as_slice($ptr)
     };
+    (packed_vector2_array, $ptr:expr, $_buf:expr) => {
+        $crate::godot_ffi::packed_vector2_array_as_slice($ptr)
+    };
+    (PackedVector2Array, $ptr:expr, $_buf:expr) => {
+        $crate::godot_ffi::packed_vector2_array_as_slice($ptr)
+    };
     (packed_vector3_array, $ptr:expr, $_buf:expr) => {
         $crate::godot_ffi::packed_vector3_array_as_slice($ptr)
     };
@@ -528,6 +570,36 @@ macro_rules! __pack_ptr_return {
     };
     (dictionary, $ret:expr, $val:expr) => {
         $crate::__pack_ptr_return!(Dictionary, $ret, $val);
+    };
+    (packed_byte_array, $ret:expr, $val:expr) => {
+        $crate::godot_ffi::packed_byte_array_write_slice($ret, ($val).as_ref());
+    };
+    (PackedByteArray, $ret:expr, $val:expr) => {
+        $crate::godot_ffi::packed_byte_array_write_slice($ret, ($val).as_ref());
+    };
+    (packed_int32_array, $ret:expr, $val:expr) => {
+        $crate::godot_ffi::packed_int32_array_write_slice($ret, ($val).as_ref());
+    };
+    (PackedInt32Array, $ret:expr, $val:expr) => {
+        $crate::godot_ffi::packed_int32_array_write_slice($ret, ($val).as_ref());
+    };
+    (packed_float32_array, $ret:expr, $val:expr) => {
+        $crate::godot_ffi::packed_float32_array_write_slice($ret, ($val).as_ref());
+    };
+    (PackedFloat32Array, $ret:expr, $val:expr) => {
+        $crate::godot_ffi::packed_float32_array_write_slice($ret, ($val).as_ref());
+    };
+    (packed_vector2_array, $ret:expr, $val:expr) => {
+        $crate::godot_ffi::packed_vector2_array_write_slice($ret, ($val).as_ref());
+    };
+    (PackedVector2Array, $ret:expr, $val:expr) => {
+        $crate::godot_ffi::packed_vector2_array_write_slice($ret, ($val).as_ref());
+    };
+    (packed_vector3_array, $ret:expr, $val:expr) => {
+        $crate::godot_ffi::packed_vector3_array_write_slice($ret, ($val).as_ref());
+    };
+    (PackedVector3Array, $ret:expr, $val:expr) => {
+        $crate::godot_ffi::packed_vector3_array_write_slice($ret, ($val).as_ref());
     };
     (void, $ret:expr, $val:expr) => { let _ = ($ret, $val); };
 }
@@ -708,6 +780,36 @@ macro_rules! __bind_method_trampolines {
     };
     ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, $mode:ident, $flags:expr, $has_ret:expr, $ret_t:ident, ($defaults:expr), [($t0:ident, $n0:literal), ($t1:ident, $n1:literal), ($t2:ident, $n2:literal), ($t3:ident, $n3:literal), ($t4:ident, $n4:literal)]) => {
         $crate::__bind_method_trampolines!(@emit $lib, $class_sn, $Class, $name, $method, $mode, defaulted, $flags, $has_ret, $ret_t, ($defaults), [(0, _b0, a0, $t0, $n0), (1, _b1, a1, $t1, $n1), (2, _b2, a2, $t2, $n2), (3, _b3, a3, $t3, $n3), (4, _b4, a4, $t4, $n4)])
+    };
+    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, $mode:ident, $flags:expr, $has_ret:expr, $ret_t:ident, none, [($t0:ident, $n0:literal), ($t1:ident, $n1:literal), ($t2:ident, $n2:literal), ($t3:ident, $n3:literal), ($t4:ident, $n4:literal), ($t5:ident, $n5:literal)]) => {
+        $crate::__bind_method_trampolines!(@emit $lib, $class_sn, $Class, $name, $method, $mode, strict, $flags, $has_ret, $ret_t, none, [(0, _b0, a0, $t0, $n0), (1, _b1, a1, $t1, $n1), (2, _b2, a2, $t2, $n2), (3, _b3, a3, $t3, $n3), (4, _b4, a4, $t4, $n4), (5, _b5, a5, $t5, $n5)])
+    };
+    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, $mode:ident, $flags:expr, $has_ret:expr, $ret_t:ident, ($defaults:expr), [($t0:ident, $n0:literal), ($t1:ident, $n1:literal), ($t2:ident, $n2:literal), ($t3:ident, $n3:literal), ($t4:ident, $n4:literal), ($t5:ident, $n5:literal)]) => {
+        $crate::__bind_method_trampolines!(@emit $lib, $class_sn, $Class, $name, $method, $mode, defaulted, $flags, $has_ret, $ret_t, ($defaults), [(0, _b0, a0, $t0, $n0), (1, _b1, a1, $t1, $n1), (2, _b2, a2, $t2, $n2), (3, _b3, a3, $t3, $n3), (4, _b4, a4, $t4, $n4), (5, _b5, a5, $t5, $n5)])
+    };
+    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, $mode:ident, $flags:expr, $has_ret:expr, $ret_t:ident, none, [($t0:ident, $n0:literal), ($t1:ident, $n1:literal), ($t2:ident, $n2:literal), ($t3:ident, $n3:literal), ($t4:ident, $n4:literal), ($t5:ident, $n5:literal), ($t6:ident, $n6:literal)]) => {
+        $crate::__bind_method_trampolines!(@emit $lib, $class_sn, $Class, $name, $method, $mode, strict, $flags, $has_ret, $ret_t, none, [(0, _b0, a0, $t0, $n0), (1, _b1, a1, $t1, $n1), (2, _b2, a2, $t2, $n2), (3, _b3, a3, $t3, $n3), (4, _b4, a4, $t4, $n4), (5, _b5, a5, $t5, $n5), (6, _b6, a6, $t6, $n6)])
+    };
+    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, $mode:ident, $flags:expr, $has_ret:expr, $ret_t:ident, ($defaults:expr), [($t0:ident, $n0:literal), ($t1:ident, $n1:literal), ($t2:ident, $n2:literal), ($t3:ident, $n3:literal), ($t4:ident, $n4:literal), ($t5:ident, $n5:literal), ($t6:ident, $n6:literal)]) => {
+        $crate::__bind_method_trampolines!(@emit $lib, $class_sn, $Class, $name, $method, $mode, defaulted, $flags, $has_ret, $ret_t, ($defaults), [(0, _b0, a0, $t0, $n0), (1, _b1, a1, $t1, $n1), (2, _b2, a2, $t2, $n2), (3, _b3, a3, $t3, $n3), (4, _b4, a4, $t4, $n4), (5, _b5, a5, $t5, $n5), (6, _b6, a6, $t6, $n6)])
+    };
+    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, $mode:ident, $flags:expr, $has_ret:expr, $ret_t:ident, none, [($t0:ident, $n0:literal), ($t1:ident, $n1:literal), ($t2:ident, $n2:literal), ($t3:ident, $n3:literal), ($t4:ident, $n4:literal), ($t5:ident, $n5:literal), ($t6:ident, $n6:literal), ($t7:ident, $n7:literal)]) => {
+        $crate::__bind_method_trampolines!(@emit $lib, $class_sn, $Class, $name, $method, $mode, strict, $flags, $has_ret, $ret_t, none, [(0, _b0, a0, $t0, $n0), (1, _b1, a1, $t1, $n1), (2, _b2, a2, $t2, $n2), (3, _b3, a3, $t3, $n3), (4, _b4, a4, $t4, $n4), (5, _b5, a5, $t5, $n5), (6, _b6, a6, $t6, $n6), (7, _b7, a7, $t7, $n7)])
+    };
+    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, $mode:ident, $flags:expr, $has_ret:expr, $ret_t:ident, ($defaults:expr), [($t0:ident, $n0:literal), ($t1:ident, $n1:literal), ($t2:ident, $n2:literal), ($t3:ident, $n3:literal), ($t4:ident, $n4:literal), ($t5:ident, $n5:literal), ($t6:ident, $n6:literal), ($t7:ident, $n7:literal)]) => {
+        $crate::__bind_method_trampolines!(@emit $lib, $class_sn, $Class, $name, $method, $mode, defaulted, $flags, $has_ret, $ret_t, ($defaults), [(0, _b0, a0, $t0, $n0), (1, _b1, a1, $t1, $n1), (2, _b2, a2, $t2, $n2), (3, _b3, a3, $t3, $n3), (4, _b4, a4, $t4, $n4), (5, _b5, a5, $t5, $n5), (6, _b6, a6, $t6, $n6), (7, _b7, a7, $t7, $n7)])
+    };
+    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, $mode:ident, $flags:expr, $has_ret:expr, $ret_t:ident, none, [($t0:ident, $n0:literal), ($t1:ident, $n1:literal), ($t2:ident, $n2:literal), ($t3:ident, $n3:literal), ($t4:ident, $n4:literal), ($t5:ident, $n5:literal), ($t6:ident, $n6:literal), ($t7:ident, $n7:literal), ($t8:ident, $n8:literal)]) => {
+        $crate::__bind_method_trampolines!(@emit $lib, $class_sn, $Class, $name, $method, $mode, strict, $flags, $has_ret, $ret_t, none, [(0, _b0, a0, $t0, $n0), (1, _b1, a1, $t1, $n1), (2, _b2, a2, $t2, $n2), (3, _b3, a3, $t3, $n3), (4, _b4, a4, $t4, $n4), (5, _b5, a5, $t5, $n5), (6, _b6, a6, $t6, $n6), (7, _b7, a7, $t7, $n7), (8, _b8, a8, $t8, $n8)])
+    };
+    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, $mode:ident, $flags:expr, $has_ret:expr, $ret_t:ident, ($defaults:expr), [($t0:ident, $n0:literal), ($t1:ident, $n1:literal), ($t2:ident, $n2:literal), ($t3:ident, $n3:literal), ($t4:ident, $n4:literal), ($t5:ident, $n5:literal), ($t6:ident, $n6:literal), ($t7:ident, $n7:literal), ($t8:ident, $n8:literal)]) => {
+        $crate::__bind_method_trampolines!(@emit $lib, $class_sn, $Class, $name, $method, $mode, defaulted, $flags, $has_ret, $ret_t, ($defaults), [(0, _b0, a0, $t0, $n0), (1, _b1, a1, $t1, $n1), (2, _b2, a2, $t2, $n2), (3, _b3, a3, $t3, $n3), (4, _b4, a4, $t4, $n4), (5, _b5, a5, $t5, $n5), (6, _b6, a6, $t6, $n6), (7, _b7, a7, $t7, $n7), (8, _b8, a8, $t8, $n8)])
+    };
+    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, $mode:ident, $flags:expr, $has_ret:expr, $ret_t:ident, none, [($t0:ident, $n0:literal), ($t1:ident, $n1:literal), ($t2:ident, $n2:literal), ($t3:ident, $n3:literal), ($t4:ident, $n4:literal), ($t5:ident, $n5:literal), ($t6:ident, $n6:literal), ($t7:ident, $n7:literal), ($t8:ident, $n8:literal), ($t9:ident, $n9:literal)]) => {
+        $crate::__bind_method_trampolines!(@emit $lib, $class_sn, $Class, $name, $method, $mode, strict, $flags, $has_ret, $ret_t, none, [(0, _b0, a0, $t0, $n0), (1, _b1, a1, $t1, $n1), (2, _b2, a2, $t2, $n2), (3, _b3, a3, $t3, $n3), (4, _b4, a4, $t4, $n4), (5, _b5, a5, $t5, $n5), (6, _b6, a6, $t6, $n6), (7, _b7, a7, $t7, $n7), (8, _b8, a8, $t8, $n8), (9, _b9, a9, $t9, $n9)])
+    };
+    ($lib:expr, $class_sn:expr, $Class:ident, $name:literal, $method:ident, $mode:ident, $flags:expr, $has_ret:expr, $ret_t:ident, ($defaults:expr), [($t0:ident, $n0:literal), ($t1:ident, $n1:literal), ($t2:ident, $n2:literal), ($t3:ident, $n3:literal), ($t4:ident, $n4:literal), ($t5:ident, $n5:literal), ($t6:ident, $n6:literal), ($t7:ident, $n7:literal), ($t8:ident, $n8:literal), ($t9:ident, $n9:literal)]) => {
+        $crate::__bind_method_trampolines!(@emit $lib, $class_sn, $Class, $name, $method, $mode, defaulted, $flags, $has_ret, $ret_t, ($defaults), [(0, _b0, a0, $t0, $n0), (1, _b1, a1, $t1, $n1), (2, _b2, a2, $t2, $n2), (3, _b3, a3, $t3, $n3), (4, _b4, a4, $t4, $n4), (5, _b5, a5, $t5, $n5), (6, _b6, a6, $t6, $n6), (7, _b7, a7, $t7, $n7), (8, _b8, a8, $t8, $n8), (9, _b9, a9, $t9, $n9)])
     };
 }
 

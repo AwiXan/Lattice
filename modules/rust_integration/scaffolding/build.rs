@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=src/auto_modules.rs");
     println!("cargo:rerun-if-env-changed=GODOT_EXTENSION_API_JSON");
 
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
@@ -149,6 +150,7 @@ fn target_methods_for_class(class_name: &str) -> Option<&'static [&'static str]>
             "get_center_of_mass",
             "apply_central_impulse",
             "apply_torque_impulse",
+            "is_sleeping",
         ]),
         "Node3D" => Some(&[
             "get_global_transform",
@@ -163,6 +165,9 @@ fn target_methods_for_class(class_name: &str) -> Option<&'static [&'static str]>
             "get_rotation_degrees",
             "set_rotation_degrees",
             "set_scale",
+            "is_visible_in_tree",
+            "is_visible",
+            "set_visible",
         ]),
         "PhysicsDirectBodyState3D" => Some(&[
             "get_contact_count",
@@ -546,13 +551,39 @@ fn topological_sort(classes: &HashMap<String, String>) -> Vec<String> {
     sorted
 }
 
+fn is_ignored_dir(name: &str, path: &Path) -> bool {
+    if name.starts_with('.') {
+        return true;
+    }
+    if matches!(name, "target" | "build" | "bin" | "addons") {
+        return true;
+    }
+    let lower = name.to_ascii_lowercase();
+    if [
+        "deferred",
+        "backup",
+        "archive",
+        "deprecated",
+        "temp",
+        "tmp",
+        "disabled",
+        "ignore",
+    ]
+    .iter()
+    .any(|prefix| lower.starts_with(prefix))
+    {
+        return true;
+    }
+    path.join(".gdignore").exists()
+}
+
 fn collect_rs_files(dir: &Path, manifest_dir: &Path, files: &mut Vec<PathBuf>) {
     if let Ok(entries) = fs::read_dir(dir) {
         for entry in entries.flatten() {
             let path = entry.path();
             if path.is_dir() {
                 let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-                if name.starts_with('.') || name == "target" || path == *manifest_dir {
+                if path == *manifest_dir || is_ignored_dir(name, &path) {
                     continue;
                 }
                 collect_rs_files(&path, manifest_dir, files);

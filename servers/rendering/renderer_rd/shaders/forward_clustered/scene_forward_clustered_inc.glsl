@@ -455,6 +455,7 @@ layout(r32ui, set = 1, binding = 27) uniform restrict uimage3D geom_normal_bits;
 #define depth_buffer shadow_atlas
 #define color_buffer shadow_atlas
 #define normal_roughness_buffer shadow_atlas
+#define ao_buffer shadow_atlas
 #define gbuffer_albedo_buffer shadow_atlas
 #define gbuffer_orm_buffer shadow_atlas
 #define gbuffer_emission_buffer shadow_atlas

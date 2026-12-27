@@ -1815,11 +1815,21 @@ void SSEffects::screen_space_contact_shadows(Ref<RenderSceneBuffersRD> p_render_
 		Vector4 light;
 		Vector2i bound_start;
 		Vector2i bound_end;
-		if (Math::abs(projected_light.w) > 1e-6) {
+		bool use_perspective = false;
+		float proj_x = 0.0f;
+		float proj_y = 0.0f;
+		if (Math::abs(projected_light.w) > 1e-4) {
+			proj_x = (projected_light.x / projected_light.w * 0.5f + 0.5f) * p_sscs_buffers.size.width;
+			proj_y = (projected_light.y / projected_light.w * 0.5f + 0.5f) * p_sscs_buffers.size.height;
+			if (Math::is_finite(proj_x) && Math::is_finite(proj_y) && MAX(Math::abs(proj_x), Math::abs(proj_y)) <= 32768.0f) {
+				use_perspective = true;
+			}
+		}
+		if (use_perspective) {
 			// Need precise XY pixel coordinates of the light
 			light = Vector4(
-					(projected_light.x / projected_light.w * 0.5f + 0.5f) * p_sscs_buffers.size.width,
-					(projected_light.y / projected_light.w * 0.5f + 0.5f) * p_sscs_buffers.size.height,
+					proj_x,
+					proj_y,
 					projected_light.z / projected_light.w,
 					projected_light.w > 0 ? 1 : -1);
 			bound_start = Vector2i(
@@ -1835,7 +1845,11 @@ void SSEffects::screen_space_contact_shadows(Ref<RenderSceneBuffersRD> p_render_
 					projected_light.y * p_sscs_buffers.size.height * 0.5,
 					projected_light.z,
 					0);
-			light = light / MAX(Math::abs(light.x), Math::abs(light.y));
+			float max_axis = MAX(Math::abs(light.x), Math::abs(light.y));
+			if (max_axis < 1e-6) {
+				continue;
+			}
+			light = light / max_axis;
 
 			bound_start = Vector2i(
 					light.x > 0 && light.x < Math::abs(light.y) ? -1 : 0,
@@ -1863,6 +1877,15 @@ void SSEffects::screen_space_contact_shadows(Ref<RenderSceneBuffersRD> p_render_
 		push_constant.light_coordinates[3] = light.w;
 		push_constant.light_offset[0] = bound_start.x * wave_size;
 		push_constant.light_offset[1] = bound_start.y * wave_size;
+		push_constant.orthogonal = p_projections[v].is_orthogonal() ? 1u : 0u;
+		if (push_constant.orthogonal) {
+			push_constant.depth_linearize[0] = p_projections[v].get_z_near();
+			push_constant.depth_linearize[1] = p_projections[v].get_z_far();
+		} else {
+			push_constant.depth_linearize[0] = projection.columns[3][2];
+			push_constant.depth_linearize[1] = projection.columns[2][2];
+		}
+		push_constant.pad = 0;
 
 		RID depth_buffer = p_render_buffers->get_depth_texture(v);
 		uint32_t layer = p_light_index * view_count + v;

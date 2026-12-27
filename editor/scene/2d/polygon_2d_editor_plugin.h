@@ -71,6 +71,8 @@ class Polygon2DEditor : public AbstractPolygon2DEditor {
 		ACTION_CREATE_INTERNAL,
 		ACTION_REMOVE_INTERNAL,
 		ACTION_EDIT_POINT,
+		ACTION_TRANSFORM,
+		ACTION_SHAPE,
 		ACTION_MOVE,
 		ACTION_ROTATE,
 		ACTION_SCALE,
@@ -79,6 +81,14 @@ class Polygon2DEditor : public AbstractPolygon2DEditor {
 		ACTION_PAINT_WEIGHT,
 		ACTION_CLEAR_WEIGHT,
 		ACTION_MAX
+	};
+
+	enum DockToolsOption {
+		DOCK_TOOL_SUBDIVIDE = 100,
+		DOCK_TOOL_SMOOTH,
+		DOCK_TOOL_REVERSE_WINDING,
+		DOCK_TOOL_CENTER_ORIGIN,
+		DOCK_TOOL_INSERT_SHAPE_BASE = 200,
 	};
 
 	Polygon2D *node = nullptr;
@@ -92,6 +102,35 @@ class Polygon2DEditor : public AbstractPolygon2DEditor {
 	Button *b_snap_enable = nullptr;
 	Button *b_snap_grid = nullptr;
 	MenuButton *edit_menu = nullptr;
+
+	Button *dock_flip_h = nullptr;
+	Button *dock_flip_v = nullptr;
+	Button *dock_rotate_90 = nullptr;
+	MenuButton *dock_tools_menu = nullptr;
+	PopupMenu *dock_tools_shapes_popup = nullptr;
+
+	HBoxContainer *dock_shape_bar = nullptr;
+	OptionButton *dock_shape_type = nullptr;
+	SpinBox *dock_shape_sides = nullptr;
+	SpinBox *dock_shape_param = nullptr;
+
+	// Dock bounding-box transform gizmo state
+	TransformHandle dock_active_handle = HANDLE_NONE;
+	TransformHandle dock_hovered_handle = HANDLE_NONE;
+	Rect2 dock_pre_bbox;
+	Vector2 dock_pre_pivot;
+	Vector2 dock_pre_anchor;
+	Vector2 dock_drag_start_local;
+	real_t dock_drag_start_angle = 0.0;
+	Vector2 dock_current_scale = Vector2(1.0, 1.0);
+	String dock_hud_text;
+
+	// Dock interactive shape creation state
+	bool dock_drawing_shape = false;
+	Vector2 dock_shape_start_local;
+	Vector2 dock_shape_end_local;
+	Rect2 dock_shape_preview_rect;
+	Vector<Vector2> dock_shape_preview_points;
 
 	Control *canvas = nullptr;
 	Panel *canvas_background = nullptr;
@@ -152,6 +191,17 @@ class Polygon2DEditor : public AbstractPolygon2DEditor {
 	void _cancel_editing();
 	void _update_polygon_editing_state();
 	void _update_available_modes();
+	void _update_dock_controls_enabled();
+	void _update_dock_shape_controls();
+	void _dock_apply_flip(bool p_horizontal);
+	void _dock_apply_rotate_90();
+	void _dock_apply_tool_option(int p_option);
+	void _dock_commit_shape(const Vector<Vector2> &p_points, const String &p_action_name);
+	Rect2 _dock_compute_bbox(const Vector<Vector2> &p_pts) const;
+	Vector2 _dock_handle_local_pos(TransformHandle p_handle, const Rect2 &p_bbox) const;
+	Vector2 _dock_opposite_handle_local_pos(TransformHandle p_handle, const Rect2 &p_bbox) const;
+	TransformHandle _dock_hit_test_handle(const Vector2 &p_screen_pos, const Transform2D &p_mtx, const Rect2 &p_bbox) const;
+	void _dock_draw_hud(const Vector2 &p_pos, const String &p_text);
 
 	void _center_view();
 	void _update_zoom_and_pan(bool p_zoom_at_center);

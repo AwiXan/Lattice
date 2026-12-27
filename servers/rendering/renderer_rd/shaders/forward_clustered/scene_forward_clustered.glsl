@@ -1857,8 +1857,23 @@ void fragment_shader(in SceneData scene_data) {
 
 				uint decal_index = 32 * i + bit;
 
-				if (!bool(decals.data[decal_index].mask & instances.data[instance_index].layer_mask)) {
+				uint decal_mask = decals.data[decal_index].mask;
+				if (!bool((decal_mask & 0xFFFFFu) & instances.data[instance_index].layer_mask)) {
 					continue; //not masked
+				}
+				if (bool(decal_mask & (1u << 26u))) {
+					uint target_count = (decal_mask >> 27u) & 31u;
+					uint inst_uid = floatBitsToUint(instances.data[instance_index].compressed_aabb_position_pad.w);
+					bool matched = false;
+					for (uint ti = 0u; ti < target_count; ti++) {
+						if (decals.data[decal_index].target_ids[ti >> 2u][ti & 3u] == inst_uid) {
+							matched = true;
+							break;
+						}
+					}
+					if (!matched) {
+						continue;
+					}
 				}
 
 				vec3 uv_local = (decals.data[decal_index].xform * vec4(vertex, 1.0)).xyz;
@@ -1910,9 +1925,9 @@ void fragment_shader(in SceneData scene_data) {
 						} else {
 							decal_orm = textureLod(sampler2D(decal_atlas, decal_sampler), uv_local.xz * decals.data[decal_index].orm_rect.zw + decals.data[decal_index].orm_rect.xy, 0.0).xyz;
 						}
-						ao = mix(ao, decal_orm.r, decal_albedo.a);
-						roughness = mix(roughness, decal_orm.g, decal_albedo.a);
-						metallic = mix(metallic, decal_orm.b, decal_albedo.a);
+						ao = decal_blend_orm(ao, decal_orm.r, decal_albedo.a, (decal_mask >> 20u) & 3u);
+						roughness = decal_blend_orm(roughness, decal_orm.g, decal_albedo.a, (decal_mask >> 22u) & 3u);
+						metallic = decal_blend_orm(metallic, decal_orm.b, decal_albedo.a, (decal_mask >> 24u) & 3u);
 					}
 				}
 

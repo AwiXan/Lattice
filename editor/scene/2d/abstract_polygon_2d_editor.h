@@ -30,21 +30,43 @@
 
 #pragma once
 
+#include "core/templates/hash_set.h"
 #include "editor/plugins/editor_plugin.h"
 #include "scene/2d/node_2d.h"
 #include "scene/gui/box_container.h"
 
 class Button;
 class CanvasItemEditor;
+class CheckBox;
 class ConfirmationDialog;
+class MenuButton;
+class OptionButton;
+class PopupMenu;
+class SpinBox;
 
 class AbstractPolygon2DEditor : public HBoxContainer {
 	GDCLASS(AbstractPolygon2DEditor, HBoxContainer);
 
 	Button *button_create = nullptr;
 	Button *button_edit = nullptr;
+	Button *button_transform = nullptr;
+	Button *button_shape = nullptr;
 	Button *button_delete = nullptr;
 	Button *button_center = nullptr;
+
+	Button *button_flip_h = nullptr;
+	Button *button_flip_v = nullptr;
+	Button *button_rotate_90 = nullptr;
+	MenuButton *tools_menu = nullptr;
+	PopupMenu *tools_align_popup = nullptr;
+	PopupMenu *tools_dist_popup = nullptr;
+	PopupMenu *tools_shapes_popup = nullptr;
+
+	HBoxContainer *shape_bar = nullptr;
+	OptionButton *shape_type_option = nullptr;
+	SpinBox *shape_sides_spin = nullptr;
+	SpinBox *shape_param_spin = nullptr;
+	CheckBox *shape_replace_check = nullptr;
 
 	struct Vertex {
 		Vertex() {}
@@ -75,11 +97,85 @@ class AbstractPolygon2DEditor : public HBoxContainer {
 		Vector2 pos;
 	};
 
+	enum ToolsMenuOption {
+		TOOL_SUBDIVIDE = 100,
+		TOOL_SMOOTH,
+		TOOL_REVERSE_WINDING,
+		TOOL_CENTER_ORIGIN,
+		TOOL_ALIGN_LEFT = 200,
+		TOOL_ALIGN_CENTER_H,
+		TOOL_ALIGN_RIGHT,
+		TOOL_ALIGN_TOP,
+		TOOL_ALIGN_CENTER_V,
+		TOOL_ALIGN_BOTTOM,
+		TOOL_DIST_H = 300,
+		TOOL_DIST_V,
+		TOOL_INSERT_SHAPE_BASE = 400,
+	};
+
+protected:
+	enum TransformHandle {
+		HANDLE_NONE = -1,
+		HANDLE_TL = 0,
+		HANDLE_T,
+		HANDLE_TR,
+		HANDLE_R,
+		HANDLE_BR,
+		HANDLE_B,
+		HANDLE_BL,
+		HANDLE_L,
+		HANDLE_ROTATE,
+		HANDLE_MOVE,
+	};
+
+	enum ShapeType {
+		SHAPE_RECTANGLE = 0,
+		SHAPE_ROUNDED_RECT = 1,
+		SHAPE_ELLIPSE = 2,
+		SHAPE_REGULAR_POLYGON = 3,
+		SHAPE_STAR = 4,
+		SHAPE_CAPSULE = 5,
+		SHAPE_ARROW = 6,
+	};
+
+	static Vector<Vector2> generate_shape_points(ShapeType p_type, const Rect2 &p_rect, int p_sides, real_t p_param);
+
+private:
+
 	PosVertex edited_point;
 	Vertex hover_point; // point under mouse cursor
 	Vertex selected_point; // currently selected
 	PosVertex edge_point; // adding an edge point?
 	Vector2 original_mouse_pos;
+
+	int active_polygon = 0;
+	HashSet<int> selected_vertices;
+	bool is_marquee_selecting = false;
+	Vector2 marquee_start;
+	Vector2 marquee_end;
+	bool is_multi_dragging = false;
+	Vector2 multi_drag_start_local;
+
+	// Transform gizmo state
+	TransformHandle active_handle = HANDLE_NONE;
+	TransformHandle hovered_handle = HANDLE_NONE;
+	Vector<Vector2> pre_transform_polygon;
+	Vector<int> transform_indices;
+	Rect2 pre_transform_bbox;
+	Vector2 pre_transform_pivot;
+	Vector2 pre_transform_anchor;
+	Vector2 transform_drag_start_local;
+	real_t transform_drag_start_angle = 0.0;
+	real_t transform_current_angle = 0.0;
+	Vector2 transform_current_scale = Vector2(1.0, 1.0);
+	String transform_hud_text;
+
+	// Interactive shape creation state
+	bool is_drawing_shape = false;
+	Vector2 shape_drag_start_local;
+	Vector2 shape_drag_end_local;
+	Rect2 shape_preview_rect;
+	Vector<Vector2> shape_preview_points;
 
 	Vector<Vector2> pre_move_edit;
 	Vector<Vector2> wip;
@@ -97,10 +193,31 @@ class AbstractPolygon2DEditor : public HBoxContainer {
 	Panel *panel = nullptr;
 	ConfirmationDialog *create_resource = nullptr;
 
+	void _sync_mode_buttons();
+	void _update_shape_bar_controls();
+	void _validate_active_polygon();
+	void _clear_vertex_selection();
+	void _get_target_indices(const Vector<Vector2> &p_vertices, Vector<int> &r_indices) const;
+	Rect2 _compute_bbox_for_indices(const Vector<Vector2> &p_vertices, const Vector<int> &p_indices) const;
+	TransformHandle _hit_test_transform_handle(const Vector2 &p_screen_pos, const Transform2D &p_xform, const Rect2 &p_bbox, const Vector2 &p_offset) const;
+	Vector2 _get_handle_local_pos(TransformHandle p_handle, const Rect2 &p_bbox) const;
+	Vector2 _get_opposite_handle_local_pos(TransformHandle p_handle, const Rect2 &p_bbox) const;
+	void _commit_shape_points(const Vector<Vector2> &p_points, const String &p_action_name);
+	void _apply_flip(bool p_horizontal);
+	void _apply_rotate_90();
+	void _apply_nudge(const Vector2 &p_delta);
+	void _delete_selected_vertices();
+	void _apply_tool_option(int p_option);
+	void _insert_default_shape(ShapeType p_type);
+	void _draw_hud_label(Control *p_overlay, const Vector2 &p_pos, const String &p_text) const;
+	void _draw_transform_gizmo(Control *p_overlay, const Transform2D &p_xform) const;
+
 protected:
 	enum {
 		MODE_CREATE,
 		MODE_EDIT,
+		MODE_TRANSFORM,
+		MODE_SHAPE,
 		MODE_DELETE,
 		MODE_CONT,
 		CENTER_POLY,

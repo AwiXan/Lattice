@@ -1,6 +1,7 @@
 #pragma once
 
 #include "audio_stream_dynamic.h"
+#include "core/os/mutex.h"
 #include "servers/audio/audio_stream.h"
 
 #include <atomic>
@@ -24,6 +25,7 @@ private:
 	struct ParamCommand {
 		uint16_t param_idx = 0;
 		uint8_t kind = CMD_SET_FLOAT;
+		uint32_t patch_generation = 0;
 		float fval = 0.0f;
 		int32_t ival = 0;
 		uint32_t str_hash = 0;
@@ -92,6 +94,7 @@ private:
 	struct VoiceSlot {
 		int clip_idx = 0;
 		double pos = 0.0;
+		int8_t dir = 1;
 		float pitch = 1.0f;
 		float gain = 1.0f;
 		int fade_samples_left = 0;
@@ -126,6 +129,7 @@ private:
 
 		// Stitch state: 0=idle, 1=intro, 2=loop, 3=outro
 		uint8_t stitch_stage = 0;
+		int8_t stitch_dir = 1;
 		float crossfade_progress = 1.0f;
 		float crossfade_step = 0.0f;
 
@@ -150,6 +154,13 @@ private:
 		float bq_last_q = -1.0f;
 		int bq_last_mode = -1;
 		float bq_b0 = 1.0f, bq_b1 = 0.0f, bq_b2 = 0.0f, bq_a1 = 0.0f, bq_a2 = 0.0f;
+
+		// Distortion post-tone filter & bitcrush sample-and-hold state
+		float dist_tone_l = 0.0f;
+		float dist_tone_r = 0.0f;
+		float dist_hold_l = 0.0f;
+		float dist_hold_r = 0.0f;
+		float dist_hold_phase = 1.0f;
 
 		// Sample-accurate trigger delay queue & cooldown & repeat
 		double delay_samples[16] = {};
@@ -186,11 +197,39 @@ private:
 		}
 	};
 
+	// Active playback registry for live hot-swap and debugger telemetry.
+	static Mutex registry_mutex;
+	static LocalVector<AudioStreamPlaybackDynamic *> active_registry;
+
+	ObjectID owner_stream_id;
+	String owner_stream_path;
+
+	// Audio-thread active patch vs main-thread mirror patch.
 	Ref<AudioStreamDynamic::CompiledPatch> patch;
+	Ref<AudioStreamDynamic::CompiledPatch> main_patch;
 	SpscRingBuffer<ParamCommand, 256> cmd_ring;
 
-	// Main-thread mirror for get_parameter()
+	// Hot-swap handoff (main thread -> audio thread).
+	mutable Mutex pending_swap_mutex;
+	Ref<AudioStreamDynamic::CompiledPatch> pending_patch;
+	LocalVector<ParamRuntimeValue> pending_param_values;
+	uint32_t swap_generation = 0;
+	uint32_t pending_cmd_generation = 0;
+	uint32_t audio_generation = 0;
+	std::atomic<bool> has_pending_swap{ false };
+	std::atomic<uint32_t> audio_patch_version{ 0 };
+
+	// Main-thread mirror for get_parameter() (guarded by pending_swap_mutex during swaps).
 	Vector<Variant> main_param_values;
+
+	struct EqBandState {
+		float z1_l = 0.0f, z2_l = 0.0f;
+		float z1_r = 0.0f, z2_r = 0.0f;
+		float b0 = 1.0f, b1 = 0.0f, b2 = 0.0f;
+		float a1 = 0.0f, a2 = 0.0f;
+		float last_gain_db = 9999.0f;
+		bool bypass = true;
+	};
 
 	// Pre-allocated audio-thread working buffers (never resized in mix())
 	LocalVector<ParamRuntimeValue> param_values;
@@ -205,6 +244,7 @@ private:
 	LocalVector<NodeRuntimeState> node_states;
 	LocalVector<VoiceSlot> voice_pool;
 	LocalVector<VoiceSlot> dying_pool;
+	LocalVector<EqBandState> eq_pool;
 	uint64_t voice_birth_counter = 0;
 
 	Telemetry telemetry;
@@ -215,6 +255,9 @@ private:
 	float sample_rate = 48000.0f;
 
 	void _reset_runtime_state();
+	void _arm_play_on_start_nodes(double p_seek_pos);
+	void _allocate_patch_buffers(const Ref<AudioStreamDynamic::CompiledPatch> &p_patch);
+	void _apply_pending_swap_audio_thread();
 	void _drain_commands();
 	void _compute_virtualization_gains();
 	void _mix_block(AudioFrame *p_out, float p_rate_scale, int p_frames);
@@ -222,7 +265,10 @@ private:
 	static _FORCE_INLINE_ uint32_t _xorshift32(uint32_t &r_state);
 	static _FORCE_INLINE_ float _rand_float(uint32_t &r_state);
 	static _FORCE_INLINE_ float _sample_lut(const float *p_lut, int p_size, float p_t);
-	static void _sample_asset_frame(const DynamicPcmAsset *p_asset, double p_pos, bool p_cubic, float &r_l, float &r_r);
+	static void _resolve_loop_params(const DynamicPcmAsset *p_asset, bool p_loop, bool p_respect_import, DynamicPcmAsset::LoopMode &r_mode, double &r_begin, double &r_end);
+	static void _init_voice_pos(double p_start_frames, const DynamicPcmAsset *p_asset, bool p_loop, bool p_respect_import, double &r_pos, int8_t &r_dir);
+	static void _advance_voice_pos(double &r_pos, int8_t &r_dir, double p_delta, const DynamicPcmAsset *p_asset, bool p_loop, bool p_respect_import, bool &r_finished);
+	static void _sample_asset_frame(const DynamicPcmAsset *p_asset, double p_pos, bool p_cubic, float &r_l, float &r_r, DynamicPcmAsset::LoopMode p_loop_mode = DynamicPcmAsset::LOOP_DISABLED, uint32_t p_loop_begin = 0, uint32_t p_loop_end = 0);
 
 	_FORCE_INLINE_ float _read_scalar_as_float(const AudioStreamDynamic::CompiledScalarInput &p_in, float p_default) const;
 	_FORCE_INLINE_ bool _read_trigger_in(const AudioStreamDynamic::CompiledNode &p_cn, int p_port) const;
@@ -236,7 +282,14 @@ protected:
 	static void _bind_methods();
 
 public:
-	void setup(const Ref<AudioStreamDynamic::CompiledPatch> &p_patch);
+	void setup(const Ref<AudioStreamDynamic::CompiledPatch> &p_patch, ObjectID p_owner_stream_id = ObjectID(), const String &p_owner_stream_path = String());
+	void queue_hot_swap(const Ref<AudioStreamDynamic::CompiledPatch> &p_new_patch);
+	ObjectID get_owner_stream_id() const { return owner_stream_id; }
+	String get_owner_stream_path() const;
+	Dictionary capture_telemetry_snapshot() const;
+
+	static void notify_stream_compiled(ObjectID p_stream_id, const String &p_stream_path, const Ref<AudioStreamDynamic::CompiledPatch> &p_patch);
+	static void collect_playbacks_for_path(const String &p_res_path, LocalVector<Ref<AudioStreamPlaybackDynamic>> &r_out);
 
 	virtual void start(double p_from_pos = 0.0) override;
 	virtual void stop() override;
@@ -260,6 +313,6 @@ public:
 	float get_node_scalar_value(int p_node_id) const;
 	int get_node_active_voices(int p_node_id) const;
 
-	AudioStreamPlaybackDynamic() = default;
-	~AudioStreamPlaybackDynamic() = default;
+	AudioStreamPlaybackDynamic();
+	~AudioStreamPlaybackDynamic();
 };

@@ -392,6 +392,8 @@ public:
 	virtual void decal_set_distance_fade(RID p_decal, bool p_enabled, float p_begin, float p_length) = 0;
 	virtual void decal_set_fade(RID p_decal, float p_above, float p_below) = 0;
 	virtual void decal_set_normal_fade(RID p_decal, float p_fade) = 0;
+	virtual void decal_set_orm_blend_modes(RID p_decal, RSE::DecalORMBlendMode p_ao_mode, RSE::DecalORMBlendMode p_roughness_mode, RSE::DecalORMBlendMode p_metallic_mode) = 0;
+	virtual void decal_set_target_instances(RID p_decal, bool p_enabled, const Vector<RID> &p_instances) = 0;
 
 	virtual void decals_set_filter(RSE::DecalFilter p_quality) = 0;
 
@@ -781,6 +783,7 @@ public:
 	virtual void scenario_set_fallback_environment(RID p_scenario, RID p_environment) = 0;
 	virtual void scenario_set_camera_attributes(RID p_scenario, RID p_camera_attributes) = 0;
 	virtual void scenario_set_compositor(RID p_scenario, RID p_compositor) = 0;
+	virtual int scenario_get_pending_reflection_probe_count(RID p_scenario) = 0;
 
 	/* INSTANCING API */
 
@@ -1148,6 +1151,7 @@ private:
 	TypedArray<Image> _texture_3d_get(RID p_texture) const;
 	TypedArray<Dictionary> _shader_get_shader_parameter_list(RID p_shader) const;
 	void _mesh_precompile_pipelines_bind(RID p_mesh, const TypedArray<RID> &p_materials);
+	void _decal_set_target_instances_bind(RID p_decal, bool p_enabled, const TypedArray<RID> &p_instances);
 	RID _mesh_create_from_surfaces(const TypedArray<Dictionary> &p_surfaces, int p_blend_shape_count);
 	void _mesh_add_surface(RID p_mesh, const Dictionary &p_surface);
 	Dictionary _mesh_get_surface(RID p_mesh, int p_idx);
@@ -1190,6 +1194,7 @@ VARIANT_ENUM_CAST_EXT(RSE::ReflectionProbeAmbientMode, RenderingServer::Reflecti
 VARIANT_ENUM_CAST_EXT(RSE::GIResolution, RenderingServer::GIResolution);
 VARIANT_ENUM_CAST_EXT(RSE::VoxelGIQuality, RenderingServer::VoxelGIQuality);
 VARIANT_ENUM_CAST_EXT(RSE::DecalTexture, RenderingServer::DecalTexture);
+VARIANT_ENUM_CAST_EXT(RSE::DecalORMBlendMode, RenderingServer::DecalORMBlendMode);
 VARIANT_ENUM_CAST_EXT(RSE::DecalFilter, RenderingServer::DecalFilter);
 VARIANT_ENUM_CAST_EXT(RSE::ParticlesMode, RenderingServer::ParticlesMode);
 VARIANT_ENUM_CAST_EXT(RSE::ParticlesTransformAlign, RenderingServer::ParticlesTransformAlign);

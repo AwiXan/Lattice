@@ -9,6 +9,91 @@
 static constexpr float DYNAMIC_PI = 3.14159265358979323846f;
 static constexpr float DYNAMIC_TAU = 6.28318530717958647692f;
 
+Mutex AudioStreamPlaybackDynamic::registry_mutex;
+LocalVector<AudioStreamPlaybackDynamic *> AudioStreamPlaybackDynamic::active_registry;
+
+AudioStreamPlaybackDynamic::AudioStreamPlaybackDynamic() {
+	MutexLock lock(registry_mutex);
+	active_registry.push_back(this);
+}
+
+AudioStreamPlaybackDynamic::~AudioStreamPlaybackDynamic() {
+	MutexLock lock(registry_mutex);
+	for (uint32_t i = 0; i < active_registry.size(); i++) {
+		if (active_registry[i] == this) {
+			active_registry.remove_at_unordered(i);
+			break;
+		}
+	}
+}
+
+String AudioStreamPlaybackDynamic::get_owner_stream_path() const {
+	MutexLock lock(pending_swap_mutex);
+	return owner_stream_path;
+}
+
+void AudioStreamPlaybackDynamic::notify_stream_compiled(ObjectID p_stream_id, const String &p_stream_path, const Ref<AudioStreamDynamic::CompiledPatch> &p_patch) {
+	if (p_patch.is_null() || p_stream_id.is_null()) {
+		return;
+	}
+	LocalVector<Ref<AudioStreamPlaybackDynamic>> targets;
+	{
+		MutexLock lock(registry_mutex);
+		for (uint32_t i = 0; i < active_registry.size(); i++) {
+			AudioStreamPlaybackDynamic *pb = active_registry[i];
+			if (!pb || pb->owner_stream_id != p_stream_id) {
+				continue;
+			}
+			if (pb->reference()) {
+				Ref<AudioStreamPlaybackDynamic> ref;
+				ref = pb;
+				pb->unreference();
+				if (ref.is_valid()) {
+					targets.push_back(ref);
+				}
+			}
+		}
+	}
+	for (uint32_t i = 0; i < targets.size(); i++) {
+		if (!p_stream_path.is_empty()) {
+			MutexLock lock(targets[i]->pending_swap_mutex);
+			targets[i]->owner_stream_path = p_stream_path;
+		}
+		targets[i]->queue_hot_swap(p_patch);
+	}
+}
+
+void AudioStreamPlaybackDynamic::collect_playbacks_for_path(const String &p_res_path, LocalVector<Ref<AudioStreamPlaybackDynamic>> &r_out) {
+	r_out.clear();
+	if (p_res_path.is_empty()) {
+		return;
+	}
+	const String sub_prefix = p_res_path + "::";
+	MutexLock lock(registry_mutex);
+	for (uint32_t i = 0; i < active_registry.size(); i++) {
+		AudioStreamPlaybackDynamic *pb = active_registry[i];
+		if (!pb) {
+			continue;
+		}
+		String p;
+		{
+			MutexLock plock(pb->pending_swap_mutex);
+			p = pb->owner_stream_path;
+		}
+		if (p != p_res_path && !p.begins_with(sub_prefix)) {
+			continue;
+		}
+		if (pb->reference()) {
+			Ref<AudioStreamPlaybackDynamic> ref;
+			ref = pb;
+			pb->unreference();
+			if (ref.is_valid()) {
+				r_out.push_back(ref);
+			}
+		}
+	}
+}
+
 _FORCE_INLINE_ uint32_t AudioStreamPlaybackDynamic::_xorshift32(uint32_t &r_state) {
 	uint32_t x = r_state;
 	if (x == 0) {
@@ -33,7 +118,138 @@ _FORCE_INLINE_ float AudioStreamPlaybackDynamic::_sample_lut(const float *p_lut,
 	return p_lut[i0] + (p_lut[i1] - p_lut[i0]) * frac;
 }
 
-void AudioStreamPlaybackDynamic::_sample_asset_frame(const DynamicPcmAsset *p_asset, double p_pos, bool p_cubic, float &r_l, float &r_r) {
+void AudioStreamPlaybackDynamic::_resolve_loop_params(const DynamicPcmAsset *p_asset, bool p_loop, bool p_respect_import, DynamicPcmAsset::LoopMode &r_mode, double &r_begin, double &r_end) {
+	const double fc = p_asset ? (double)p_asset->frame_count : 0.0;
+	if (!p_asset || fc <= 0.0 || !p_loop) {
+		r_mode = DynamicPcmAsset::LOOP_DISABLED;
+		r_begin = 0.0;
+		r_end = fc;
+		return;
+	}
+	if (p_respect_import && p_asset->loop_mode != DynamicPcmAsset::LOOP_DISABLED && p_asset->loop_end > p_asset->loop_begin) {
+		r_mode = p_asset->loop_mode;
+		r_begin = CLAMP((double)p_asset->loop_begin, 0.0, MAX(0.0, fc - 1.0));
+		r_end = CLAMP((double)p_asset->loop_end, r_begin + 1.0, fc);
+	} else {
+		r_mode = DynamicPcmAsset::LOOP_FORWARD;
+		r_begin = 0.0;
+		r_end = fc;
+	}
+}
+
+void AudioStreamPlaybackDynamic::_init_voice_pos(double p_start_frames, const DynamicPcmAsset *p_asset, bool p_loop, bool p_respect_import, double &r_pos, int8_t &r_dir) {
+	DynamicPcmAsset::LoopMode mode;
+	double lb = 0.0, le = 0.0;
+	_resolve_loop_params(p_asset, p_loop, p_respect_import, mode, lb, le);
+
+	const double start = MAX(0.0, p_start_frames);
+	if (mode == DynamicPcmAsset::LOOP_DISABLED) {
+		r_dir = 1;
+		r_pos = start;
+		return;
+	}
+	const double span = MAX(1.0, le - lb);
+	if (mode == DynamicPcmAsset::LOOP_BACKWARD) {
+		r_dir = -1;
+		const double le_pt = MAX(lb, le - 1.0);
+		if (start <= 0.0) {
+			r_pos = le_pt;
+		} else {
+			const double rem = Math::fposmod(start, span);
+			r_pos = (rem == 0.0) ? le_pt : (le - rem);
+			r_pos = CLAMP(r_pos, lb, le_pt);
+		}
+		return;
+	}
+	if (mode == DynamicPcmAsset::LOOP_PINGPONG) {
+		const double le_pt = MAX(lb, le - 1.0);
+		const double pp_span = le_pt - lb;
+		if (pp_span <= 0.0) {
+			r_dir = 1;
+			r_pos = lb;
+			return;
+		}
+		if (start <= le_pt) {
+			r_dir = 1;
+			r_pos = start;
+			return;
+		}
+		const double period = 2.0 * pp_span;
+		const double p = Math::fposmod(start - lb, period);
+		if (p <= pp_span) {
+			r_pos = lb + p;
+			r_dir = 1;
+		} else {
+			r_pos = le_pt - (p - pp_span);
+			r_dir = -1;
+		}
+		return;
+	}
+	// LOOP_FORWARD
+	r_dir = 1;
+	if (start < le) {
+		r_pos = start;
+	} else {
+		r_pos = lb + Math::fposmod(start - lb, span);
+	}
+}
+
+void AudioStreamPlaybackDynamic::_advance_voice_pos(double &r_pos, int8_t &r_dir, double p_delta, const DynamicPcmAsset *p_asset, bool p_loop, bool p_respect_import, bool &r_finished) {
+	r_finished = false;
+	DynamicPcmAsset::LoopMode mode;
+	double lb = 0.0, le = 0.0;
+	_resolve_loop_params(p_asset, p_loop, p_respect_import, mode, lb, le);
+
+	if (mode == DynamicPcmAsset::LOOP_DISABLED) {
+		r_pos += p_delta;
+		if (r_pos >= (double)p_asset->frame_count) {
+			r_finished = true;
+		}
+		return;
+	}
+	const double span = MAX(1.0, le - lb);
+	if (mode == DynamicPcmAsset::LOOP_FORWARD) {
+		r_dir = 1;
+		r_pos += p_delta;
+		if (r_pos >= le) {
+			r_pos = lb + Math::fposmod(r_pos - lb, span);
+		}
+		return;
+	}
+	if (mode == DynamicPcmAsset::LOOP_BACKWARD) {
+		r_dir = -1;
+		r_pos -= p_delta;
+		if (r_pos < lb) {
+			const double rem = Math::fposmod(lb - r_pos, span);
+			r_pos = (rem == 0.0) ? lb : (le - rem);
+			r_pos = CLAMP(r_pos, lb, MAX(lb, le - 1e-6));
+		}
+		return;
+	}
+	// LOOP_PINGPONG
+	const double le_pt = MAX(lb, le - 1.0);
+	const double pp_span = le_pt - lb;
+	if (pp_span <= 0.0) {
+		r_pos = lb;
+		r_dir = 1;
+		return;
+	}
+	r_pos += (double)r_dir * p_delta;
+	if ((r_dir > 0 && r_pos > le_pt) || (r_dir < 0 && r_pos < lb)) {
+		const double period = 2.0 * pp_span;
+		double p = (r_dir > 0) ? (r_pos - lb) : (period - (r_pos - lb));
+		p = Math::fposmod(p, period);
+		if (p <= pp_span) {
+			r_pos = lb + p;
+			r_dir = 1;
+		} else {
+			r_pos = le_pt - (p - pp_span);
+			r_dir = -1;
+		}
+	}
+}
+
+void AudioStreamPlaybackDynamic::_sample_asset_frame(const DynamicPcmAsset *p_asset, double p_pos, bool p_cubic, float &r_l, float &r_r, DynamicPcmAsset::LoopMode p_loop_mode, uint32_t p_loop_begin, uint32_t p_loop_end) {
 	const uint32_t fc = p_asset->frame_count;
 	if (fc == 0) {
 		r_l = 0.0f;
@@ -50,8 +266,25 @@ void AudioStreamPlaybackDynamic::_sample_asset_frame(const DynamicPcmAsset *p_as
 	}
 	const float t = (float)(p_pos - (double)idx1);
 
+	const bool in_loop_region = (p_loop_mode != DynamicPcmAsset::LOOP_DISABLED && p_loop_end > p_loop_begin && (uint32_t)idx1 >= p_loop_begin && (uint32_t)idx1 < p_loop_end);
+	const int64_t lb = in_loop_region ? (int64_t)p_loop_begin : 0;
+	const int64_t le = in_loop_region ? (int64_t)MIN(p_loop_end, fc) : (int64_t)fc;
+	const int64_t lspan = MAX((int64_t)1, le - lb);
+	const bool wrap_neighbors = in_loop_region && (p_loop_mode == DynamicPcmAsset::LOOP_FORWARD || p_loop_mode == DynamicPcmAsset::LOOP_BACKWARD);
+
+	auto map_idx = [&](int64_t idx) -> int64_t {
+		if (wrap_neighbors) {
+			int64_t rel = (idx - lb) % lspan;
+			if (rel < 0) {
+				rel += lspan;
+			}
+			return lb + rel;
+		}
+		return CLAMP(idx, lb, le - 1);
+	};
+
 	if (!p_cubic || fc < 4) {
-		const int64_t idx2 = MIN(idx1 + 1, (int64_t)fc - 1);
+		const int64_t idx2 = map_idx(idx1 + 1);
 		const float l1 = data[idx1 * 2 + 0];
 		const float r1 = data[idx1 * 2 + 1];
 		const float l2 = data[idx2 * 2 + 0];
@@ -61,9 +294,9 @@ void AudioStreamPlaybackDynamic::_sample_asset_frame(const DynamicPcmAsset *p_as
 		return;
 	}
 
-	const int64_t idx0 = MAX(idx1 - 1, (int64_t)0);
-	const int64_t idx2 = MIN(idx1 + 1, (int64_t)fc - 1);
-	const int64_t idx3 = MIN(idx1 + 2, (int64_t)fc - 1);
+	const int64_t idx0 = map_idx(idx1 - 1);
+	const int64_t idx2 = map_idx(idx1 + 1);
+	const int64_t idx3 = map_idx(idx1 + 2);
 	const float t2 = t * t;
 	const float t3 = t2 * t;
 
@@ -125,8 +358,39 @@ _FORCE_INLINE_ void AudioStreamPlaybackDynamic::_collect_trigger_in(const AudioS
 	}
 }
 
-void AudioStreamPlaybackDynamic::setup(const Ref<AudioStreamDynamic::CompiledPatch> &p_patch) {
+void AudioStreamPlaybackDynamic::_allocate_patch_buffers(const Ref<AudioStreamDynamic::CompiledPatch> &p_patch) {
+	if (p_patch.is_null()) {
+		return;
+	}
+	audio_buffers.resize(MAX(1, p_patch->num_audio_bufs) * BLOCK_SIZE);
+	audio_buf_silent.resize(MAX(1, p_patch->num_audio_bufs));
+	float_slots.resize(MAX(1, p_patch->num_float_slots));
+	int_slots.resize(MAX(1, p_patch->num_int_slots));
+	bool_slots.resize(MAX(1, p_patch->num_bool_slots));
+	str_hash_slots.resize(MAX(1, p_patch->num_str_slots));
+	trigger_slots.resize(MAX(1, p_patch->num_trigger_slots));
+	node_effective_gain.resize(MAX(1, (int)p_patch->nodes.size()));
+	node_states.resize(MAX(1, (int)p_patch->nodes.size()));
+	voice_pool.resize(MAX(1, p_patch->num_voice_slots));
+	dying_pool.resize(MAX(1, p_patch->num_voice_slots));
+	eq_pool.resize(MAX(1, p_patch->num_eq_bands));
+}
+
+void AudioStreamPlaybackDynamic::setup(const Ref<AudioStreamDynamic::CompiledPatch> &p_patch, ObjectID p_owner_stream_id, const String &p_owner_stream_path) {
+	{
+		MutexLock lock(pending_swap_mutex);
+		owner_stream_id = p_owner_stream_id;
+		owner_stream_path = p_owner_stream_path;
+		main_patch = p_patch;
+		pending_patch.unref();
+		pending_param_values.clear();
+		swap_generation = 0;
+		pending_cmd_generation = 0;
+		audio_generation = 0;
+		has_pending_swap.store(false, std::memory_order_release);
+	}
 	patch = p_patch;
+	audio_patch_version.store(p_patch.is_valid() ? p_patch->version : 0u, std::memory_order_release);
 	cmd_ring.clear();
 
 	AudioServer *as = AudioServer::get_singleton();
@@ -164,19 +428,110 @@ void AudioStreamPlaybackDynamic::setup(const Ref<AudioStreamDynamic::CompiledPat
 		}
 	}
 
-	audio_buffers.resize(MAX(1, patch->num_audio_bufs) * BLOCK_SIZE);
-	audio_buf_silent.resize(MAX(1, patch->num_audio_bufs));
-	float_slots.resize(MAX(1, patch->num_float_slots));
-	int_slots.resize(MAX(1, patch->num_int_slots));
-	bool_slots.resize(MAX(1, patch->num_bool_slots));
-	str_hash_slots.resize(MAX(1, patch->num_str_slots));
-	trigger_slots.resize(MAX(1, patch->num_trigger_slots));
-	node_effective_gain.resize(MAX(1, (int)patch->nodes.size()));
-	node_states.resize(MAX(1, (int)patch->nodes.size()));
-	voice_pool.resize(MAX(1, patch->num_voice_slots));
-	dying_pool.resize(MAX(1, patch->num_voice_slots));
-
+	_allocate_patch_buffers(patch);
 	_reset_runtime_state();
+}
+
+void AudioStreamPlaybackDynamic::queue_hot_swap(const Ref<AudioStreamDynamic::CompiledPatch> &p_new_patch) {
+	if (p_new_patch.is_null()) {
+		return;
+	}
+	MutexLock lock(pending_swap_mutex);
+
+	HashMap<StringName, Variant> prev_values;
+	if (main_patch.is_valid()) {
+		const uint32_t count = MIN((uint32_t)main_patch->params.size(), (uint32_t)main_param_values.size());
+		for (uint32_t i = 0; i < count; i++) {
+			if (main_patch->params[i].type != AudioStreamDynamic::PARAM_TRIGGER) {
+				prev_values.insert(main_patch->params[i].name, main_param_values[i]);
+			}
+		}
+	}
+
+	Vector<Variant> new_main_vals;
+	new_main_vals.resize(p_new_patch->params.size());
+	LocalVector<ParamRuntimeValue> new_audio_vals;
+	new_audio_vals.resize(p_new_patch->params.size());
+
+	for (uint32_t i = 0; i < p_new_patch->params.size(); i++) {
+		const auto &cp = p_new_patch->params[i];
+		ParamRuntimeValue pv;
+		pv.fval = cp.f_default;
+		pv.ival = cp.i_default;
+		pv.str_hash = cp.str_hash_default;
+		pv.trigger_pending = false;
+
+		const Variant *old_ptr = prev_values.getptr(cp.name);
+		switch (cp.type) {
+			case AudioStreamDynamic::PARAM_FLOAT: {
+				const float v = old_ptr ? float(*old_ptr) : cp.f_default;
+				pv.fval = v;
+				new_main_vals.write[i] = v;
+			} break;
+			case AudioStreamDynamic::PARAM_INT: {
+				const int32_t v = old_ptr ? int32_t(*old_ptr) : cp.i_default;
+				pv.ival = v;
+				new_main_vals.write[i] = v;
+			} break;
+			case AudioStreamDynamic::PARAM_BOOL: {
+				const bool v = old_ptr ? bool(*old_ptr) : (cp.i_default != 0);
+				pv.ival = v ? 1 : 0;
+				new_main_vals.write[i] = v;
+			} break;
+			case AudioStreamDynamic::PARAM_STRING: {
+				if (old_ptr) {
+					const String s = String(*old_ptr);
+					pv.str_hash = s.is_empty() ? 0u : s.hash();
+					new_main_vals.write[i] = s;
+				} else {
+					new_main_vals.write[i] = String();
+				}
+			} break;
+			case AudioStreamDynamic::PARAM_TRIGGER: {
+				new_main_vals.write[i] = false;
+			} break;
+		}
+		new_audio_vals[i] = pv;
+	}
+
+	main_patch = p_new_patch;
+	main_param_values = new_main_vals;
+	pending_patch = p_new_patch;
+	pending_param_values = new_audio_vals;
+	pending_cmd_generation = ++swap_generation;
+	has_pending_swap.store(true, std::memory_order_release);
+}
+
+void AudioStreamPlaybackDynamic::_apply_pending_swap_audio_thread() {
+	Ref<AudioStreamDynamic::CompiledPatch> new_patch;
+	LocalVector<ParamRuntimeValue> new_params;
+	uint32_t new_gen = 0;
+	{
+		MutexLock lock(pending_swap_mutex);
+		if (!has_pending_swap.load(std::memory_order_relaxed)) {
+			return;
+		}
+		new_patch = pending_patch;
+		pending_patch.unref();
+		new_params = pending_param_values;
+		pending_param_values.clear();
+		new_gen = pending_cmd_generation;
+		has_pending_swap.store(false, std::memory_order_release);
+	}
+	if (new_patch.is_null()) {
+		return;
+	}
+
+	patch = new_patch;
+	param_values = new_params;
+	audio_generation = new_gen;
+	_allocate_patch_buffers(patch);
+	_reset_runtime_state();
+	first_block = true;
+	if (active) {
+		_arm_play_on_start_nodes(0.0);
+	}
+	audio_patch_version.store(patch->version, std::memory_order_release);
 }
 
 void AudioStreamPlaybackDynamic::_reset_runtime_state() {
@@ -208,6 +563,9 @@ void AudioStreamPlaybackDynamic::_reset_runtime_state() {
 	for (uint32_t i = 0; i < voice_pool.size(); i++) {
 		voice_pool[i] = VoiceSlot();
 		dying_pool[i] = VoiceSlot();
+	}
+	for (uint32_t i = 0; i < eq_pool.size(); i++) {
+		eq_pool[i] = EqBandState();
 	}
 	voice_birth_counter = 0;
 	for (uint32_t i = 0; i < node_effective_gain.size(); i++) {
@@ -349,11 +707,9 @@ void AudioStreamPlaybackDynamic::_spawn_poly_voice(const AudioStreamDynamic::Com
 	slot.pitch = p_cn.fparams[0] + (p_cn.fparams[1] - p_cn.fparams[0]) * _rand_float(r_st.rng_state);
 	slot.gain = p_cn.fparams[2] + (p_cn.fparams[3] - p_cn.fparams[2]) * _rand_float(r_st.rng_state);
 	const double start_sec = (double)p_cn.fparams[6] + (double)p_cn.fparams[7] * (double)_rand_float(r_st.rng_state) + p_extra_offset_sec;
-	slot.pos = MAX(0.0, start_sec) * (double)asset->sample_rate;
+	const double start_frames = MAX(0.0, start_sec) * (double)asset->sample_rate;
 	const bool looping = (p_cn.kind != AudioStreamDynamic::KIND_SEQUENCE_CONTAINER) && p_cn.flag0;
-	if (looping) {
-		slot.pos = Math::fposmod(slot.pos, (double)asset->frame_count);
-	}
+	_init_voice_pos(start_frames, asset, looping, p_cn.respect_import_loop, slot.pos, slot.dir);
 	slot.active = looping || (slot.pos < (double)asset->frame_count);
 	slot.last_rms = 1.0f;
 	slot.birth_order = ++voice_birth_counter;
@@ -544,11 +900,13 @@ void AudioStreamPlaybackDynamic::_render_polyphonic_node(uint32_t p_exec_idx, co
 			}
 			const double step = ((double)asset->sample_rate / (double)sample_rate) * (double)(ext_pitch * slot.pitch) * (double)p_rate_scale;
 			const float total_g = ext_gain * slot.gain;
+			DynamicPcmAsset::LoopMode eff_loop_mode;
+			double eff_lb = 0.0, eff_le = 0.0;
+			_resolve_loop_params(asset, looping, p_cn.respect_import_loop, eff_loop_mode, eff_lb, eff_le);
 			if (!out) {
-				slot.pos += step * (double)seg_len;
-				if (looping) {
-					slot.pos = Math::fposmod(slot.pos, (double)asset->frame_count);
-				} else if (slot.pos >= (double)asset->frame_count) {
+				bool finished = false;
+				_advance_voice_pos(slot.pos, slot.dir, step * (double)seg_len, asset, looping, p_cn.respect_import_loop, finished);
+				if (finished) {
 					slot.active = false;
 					finished_trigs.push((uint16_t)(seg_end - 1));
 				}
@@ -556,17 +914,13 @@ void AudioStreamPlaybackDynamic::_render_polyphonic_node(uint32_t p_exec_idx, co
 				float slot_sq = 0.0f;
 				int rendered = 0;
 				for (int f = seg_start; f < seg_end; f++) {
-					if (slot.pos >= (double)asset->frame_count) {
-						if (looping) {
-							slot.pos = Math::fposmod(slot.pos, (double)asset->frame_count);
-						} else {
-							slot.active = false;
-							finished_trigs.push((uint16_t)f);
-							break;
-						}
+					if (eff_loop_mode == DynamicPcmAsset::LOOP_DISABLED && slot.pos >= (double)asset->frame_count) {
+						slot.active = false;
+						finished_trigs.push((uint16_t)f);
+						break;
 					}
 					float l = 0.0f, r = 0.0f;
-					_sample_asset_frame(asset, slot.pos, cubic, l, r);
+					_sample_asset_frame(asset, slot.pos, cubic, l, r, eff_loop_mode, (uint32_t)eff_lb, (uint32_t)eff_le);
 					l *= total_g;
 					r *= total_g;
 					out[f].left += l;
@@ -575,7 +929,13 @@ void AudioStreamPlaybackDynamic::_render_polyphonic_node(uint32_t p_exec_idx, co
 					slot_sq += sq;
 					peak_sq = MAX(peak_sq, out[f].left * out[f].left + out[f].right * out[f].right);
 					rendered++;
-					slot.pos += step;
+					bool finished = false;
+					_advance_voice_pos(slot.pos, slot.dir, step, asset, looping, p_cn.respect_import_loop, finished);
+					if (finished) {
+						slot.active = false;
+						finished_trigs.push((uint16_t)f);
+						break;
+					}
 				}
 				if (rendered > 0) {
 					slot.last_rms = std::sqrt(slot_sq / (float)(rendered * 2));
@@ -595,10 +955,14 @@ void AudioStreamPlaybackDynamic::_render_polyphonic_node(uint32_t p_exec_idx, co
 			}
 			const double step = ((double)asset->sample_rate / (double)sample_rate) * (double)(ext_pitch * dslot.pitch) * (double)p_rate_scale;
 			const float total_g = ext_gain * dslot.gain;
+			DynamicPcmAsset::LoopMode eff_loop_mode;
+			double eff_lb = 0.0, eff_le = 0.0;
+			_resolve_loop_params(asset, looping, p_cn.respect_import_loop, eff_loop_mode, eff_lb, eff_le);
 			if (!out) {
-				dslot.pos += step * (double)seg_len;
+				bool finished = false;
+				_advance_voice_pos(dslot.pos, dslot.dir, step * (double)seg_len, asset, looping, p_cn.respect_import_loop, finished);
 				dslot.fade_samples_left -= seg_len;
-				if (dslot.fade_samples_left <= 0 || (!looping && dslot.pos >= (double)asset->frame_count)) {
+				if (dslot.fade_samples_left <= 0 || finished) {
 					dslot.active = false;
 				}
 			} else {
@@ -608,22 +972,23 @@ void AudioStreamPlaybackDynamic::_render_polyphonic_node(uint32_t p_exec_idx, co
 						dslot.active = false;
 						break;
 					}
-					if (dslot.pos >= (double)asset->frame_count) {
-						if (looping) {
-							dslot.pos = Math::fposmod(dslot.pos, (double)asset->frame_count);
-						} else {
-							dslot.active = false;
-							break;
-						}
+					if (eff_loop_mode == DynamicPcmAsset::LOOP_DISABLED && dslot.pos >= (double)asset->frame_count) {
+						dslot.active = false;
+						break;
 					}
 					const float fg = (float)dslot.fade_samples_left * inv_total;
 					float l = 0.0f, r = 0.0f;
-					_sample_asset_frame(asset, dslot.pos, cubic, l, r);
+					_sample_asset_frame(asset, dslot.pos, cubic, l, r, eff_loop_mode, (uint32_t)eff_lb, (uint32_t)eff_le);
 					out[f].left += l * total_g * fg;
 					out[f].right += r * total_g * fg;
 					peak_sq = MAX(peak_sq, out[f].left * out[f].left + out[f].right * out[f].right);
-					dslot.pos += step;
+					bool finished = false;
+					_advance_voice_pos(dslot.pos, dslot.dir, step, asset, looping, p_cn.respect_import_loop, finished);
 					dslot.fade_samples_left--;
+					if (finished) {
+						dslot.active = false;
+						break;
+					}
 				}
 				if (dslot.fade_samples_left <= 0) {
 					dslot.active = false;
@@ -663,21 +1028,10 @@ void AudioStreamPlaybackDynamic::_render_polyphonic_node(uint32_t p_exec_idx, co
 	}
 }
 
-void AudioStreamPlaybackDynamic::start(double p_from_pos) {
-	AudioServer *as = AudioServer::get_singleton();
-	sample_rate = as ? MAX(8000.0f, as->get_mix_rate()) : 48000.0f;
-
-	_reset_runtime_state();
-	playback_position = MAX(0.0, p_from_pos);
-	first_block = true;
-	active = true;
-
+void AudioStreamPlaybackDynamic::_arm_play_on_start_nodes(double p_seek_pos) {
 	if (patch.is_null()) {
-		active = false;
 		return;
 	}
-
-	// Arm play_on_start nodes and optional seek offset.
 	for (uint32_t i = 0; i < patch->nodes.size(); i++) {
 		const auto &cn = patch->nodes[i];
 		NodeRuntimeState &st = node_states[i];
@@ -685,7 +1039,7 @@ void AudioStreamPlaybackDynamic::start(double p_from_pos) {
 		switch (cn.kind) {
 			case AudioStreamDynamic::KIND_WAVE_PLAYER: {
 				if (cn.flag1) {
-					_spawn_poly_voice(cn, st, 0, playback_position);
+					_spawn_poly_voice(cn, st, 0, p_seek_pos);
 				}
 			} break;
 
@@ -694,7 +1048,7 @@ void AudioStreamPlaybackDynamic::start(double p_from_pos) {
 					int chosen = _pick_random_clip(cn, st);
 					if (chosen >= 0) {
 						st.active_clip = chosen;
-						_spawn_poly_voice(cn, st, chosen, playback_position);
+						_spawn_poly_voice(cn, st, chosen, p_seek_pos);
 					}
 				}
 			} break;
@@ -704,7 +1058,7 @@ void AudioStreamPlaybackDynamic::start(double p_from_pos) {
 					st.active_clip = 0;
 					st.seq_dir = 1;
 					st.seq_has_started = true;
-					_spawn_poly_voice(cn, st, 0, playback_position);
+					_spawn_poly_voice(cn, st, 0, p_seek_pos);
 				}
 			} break;
 
@@ -712,15 +1066,15 @@ void AudioStreamPlaybackDynamic::start(double p_from_pos) {
 				if (cn.flag1) {
 					if (cn.assets.size() >= 1 && cn.assets[0].is_valid() && !cn.assets[0]->is_empty()) {
 						st.stitch_stage = 1;
-						st.phase = playback_position * (double)cn.assets[0]->sample_rate;
+						st.phase = p_seek_pos * (double)cn.assets[0]->sample_rate;
 						st.playing = true;
 					} else if (cn.assets.size() >= 2 && cn.assets[1].is_valid() && !cn.assets[1]->is_empty()) {
 						st.stitch_stage = 2;
-						st.phase = Math::fposmod(playback_position * (double)cn.assets[1]->sample_rate, (double)cn.assets[1]->frame_count);
+						_init_voice_pos(p_seek_pos * (double)cn.assets[1]->sample_rate, cn.assets[1].ptr(), true, cn.respect_import_loop, st.phase, st.stitch_dir);
 						st.playing = true;
 					} else if (cn.assets.size() >= 3 && cn.assets[2].is_valid() && !cn.assets[2]->is_empty()) {
 						st.stitch_stage = 3;
-						st.phase = playback_position * (double)cn.assets[2]->sample_rate;
+						st.phase = p_seek_pos * (double)cn.assets[2]->sample_rate;
 						st.playing = true;
 					}
 				}
@@ -737,6 +1091,27 @@ void AudioStreamPlaybackDynamic::start(double p_from_pos) {
 				break;
 		}
 	}
+}
+
+void AudioStreamPlaybackDynamic::start(double p_from_pos) {
+	AudioServer *as = AudioServer::get_singleton();
+	sample_rate = as ? MAX(8000.0f, as->get_mix_rate()) : 48000.0f;
+
+	if (has_pending_swap.load(std::memory_order_acquire)) {
+		_apply_pending_swap_audio_thread();
+	}
+
+	_reset_runtime_state();
+	playback_position = MAX(0.0, p_from_pos);
+	first_block = true;
+	active = true;
+
+	if (patch.is_null()) {
+		active = false;
+		return;
+	}
+
+	_arm_play_on_start_nodes(playback_position);
 }
 
 void AudioStreamPlaybackDynamic::stop() {
@@ -757,18 +1132,20 @@ void AudioStreamPlaybackDynamic::seek(double p_time) {
 }
 
 void AudioStreamPlaybackDynamic::set_parameter(const StringName &p_name, const Variant &p_value) {
-	if (patch.is_null()) {
+	MutexLock lock(pending_swap_mutex);
+	if (main_patch.is_null()) {
 		return;
 	}
-	const uint16_t *idx_ptr = patch->param_lookup.getptr(p_name);
+	const uint16_t *idx_ptr = main_patch->param_lookup.getptr(p_name);
 	if (!idx_ptr) {
 		return;
 	}
 	const uint16_t idx = *idx_ptr;
-	const auto &cp = patch->params[idx];
+	const auto &cp = main_patch->params[idx];
 
 	ParamCommand cmd;
 	cmd.param_idx = idx;
+	cmd.patch_generation = swap_generation;
 
 	switch (cp.type) {
 		case AudioStreamDynamic::PARAM_FLOAT: {
@@ -809,10 +1186,11 @@ void AudioStreamPlaybackDynamic::set_parameter(const StringName &p_name, const V
 }
 
 Variant AudioStreamPlaybackDynamic::get_parameter(const StringName &p_name) const {
-	if (patch.is_null()) {
+	MutexLock lock(pending_swap_mutex);
+	if (main_patch.is_null()) {
 		return Variant();
 	}
-	const uint16_t *idx_ptr = patch->param_lookup.getptr(p_name);
+	const uint16_t *idx_ptr = main_patch->param_lookup.getptr(p_name);
 	if (!idx_ptr) {
 		return Variant();
 	}
@@ -824,24 +1202,31 @@ Variant AudioStreamPlaybackDynamic::get_parameter(const StringName &p_name) cons
 }
 
 void AudioStreamPlaybackDynamic::trigger(const StringName &p_name) {
-	if (patch.is_null()) {
+	MutexLock lock(pending_swap_mutex);
+	if (main_patch.is_null()) {
 		return;
 	}
-	const uint16_t *idx_ptr = patch->param_lookup.getptr(p_name);
+	const uint16_t *idx_ptr = main_patch->param_lookup.getptr(p_name);
 	if (!idx_ptr) {
 		return;
 	}
 	ParamCommand cmd;
 	cmd.param_idx = *idx_ptr;
+	cmd.patch_generation = swap_generation;
 	cmd.kind = CMD_TRIGGER;
 	cmd_ring.push(cmd);
 }
 
 float AudioStreamPlaybackDynamic::get_node_activity(int p_node_id) const {
-	if (patch.is_null()) {
+	Ref<AudioStreamDynamic::CompiledPatch> mp;
+	{
+		MutexLock lock(pending_swap_mutex);
+		mp = main_patch;
+	}
+	if (mp.is_null() || audio_patch_version.load(std::memory_order_acquire) != mp->version) {
 		return 0.0f;
 	}
-	const int32_t *exec_ptr = patch->node_id_to_exec_idx.getptr(p_node_id);
+	const int32_t *exec_ptr = mp->node_id_to_exec_idx.getptr(p_node_id);
 	if (!exec_ptr || *exec_ptr < 0 || *exec_ptr >= MAX_TELEMETRY_NODES) {
 		return 0.0f;
 	}
@@ -849,10 +1234,15 @@ float AudioStreamPlaybackDynamic::get_node_activity(int p_node_id) const {
 }
 
 float AudioStreamPlaybackDynamic::get_node_effective_gain(int p_node_id) const {
-	if (patch.is_null()) {
+	Ref<AudioStreamDynamic::CompiledPatch> mp;
+	{
+		MutexLock lock(pending_swap_mutex);
+		mp = main_patch;
+	}
+	if (mp.is_null() || audio_patch_version.load(std::memory_order_acquire) != mp->version) {
 		return 0.0f;
 	}
-	const int32_t *exec_ptr = patch->node_id_to_exec_idx.getptr(p_node_id);
+	const int32_t *exec_ptr = mp->node_id_to_exec_idx.getptr(p_node_id);
 	if (!exec_ptr || *exec_ptr < 0 || *exec_ptr >= MAX_TELEMETRY_NODES) {
 		return 0.0f;
 	}
@@ -860,10 +1250,15 @@ float AudioStreamPlaybackDynamic::get_node_effective_gain(int p_node_id) const {
 }
 
 uint32_t AudioStreamPlaybackDynamic::get_node_trigger_count(int p_node_id) const {
-	if (patch.is_null()) {
+	Ref<AudioStreamDynamic::CompiledPatch> mp;
+	{
+		MutexLock lock(pending_swap_mutex);
+		mp = main_patch;
+	}
+	if (mp.is_null() || audio_patch_version.load(std::memory_order_acquire) != mp->version) {
 		return 0u;
 	}
-	const int32_t *exec_ptr = patch->node_id_to_exec_idx.getptr(p_node_id);
+	const int32_t *exec_ptr = mp->node_id_to_exec_idx.getptr(p_node_id);
 	if (!exec_ptr || *exec_ptr < 0 || *exec_ptr >= MAX_TELEMETRY_NODES) {
 		return 0u;
 	}
@@ -871,10 +1266,15 @@ uint32_t AudioStreamPlaybackDynamic::get_node_trigger_count(int p_node_id) const
 }
 
 float AudioStreamPlaybackDynamic::get_node_scalar_value(int p_node_id) const {
-	if (patch.is_null()) {
+	Ref<AudioStreamDynamic::CompiledPatch> mp;
+	{
+		MutexLock lock(pending_swap_mutex);
+		mp = main_patch;
+	}
+	if (mp.is_null() || audio_patch_version.load(std::memory_order_acquire) != mp->version) {
 		return 0.0f;
 	}
-	const int32_t *exec_ptr = patch->node_id_to_exec_idx.getptr(p_node_id);
+	const int32_t *exec_ptr = mp->node_id_to_exec_idx.getptr(p_node_id);
 	if (!exec_ptr || *exec_ptr < 0 || *exec_ptr >= MAX_TELEMETRY_NODES) {
 		return 0.0f;
 	}
@@ -882,19 +1282,81 @@ float AudioStreamPlaybackDynamic::get_node_scalar_value(int p_node_id) const {
 }
 
 int AudioStreamPlaybackDynamic::get_node_active_voices(int p_node_id) const {
-	if (patch.is_null()) {
+	Ref<AudioStreamDynamic::CompiledPatch> mp;
+	{
+		MutexLock lock(pending_swap_mutex);
+		mp = main_patch;
+	}
+	if (mp.is_null() || audio_patch_version.load(std::memory_order_acquire) != mp->version) {
 		return 0;
 	}
-	const int32_t *exec_ptr = patch->node_id_to_exec_idx.getptr(p_node_id);
+	const int32_t *exec_ptr = mp->node_id_to_exec_idx.getptr(p_node_id);
 	if (!exec_ptr || *exec_ptr < 0 || *exec_ptr >= MAX_TELEMETRY_NODES) {
 		return 0;
 	}
 	return (int)telemetry.node_active_voices[*exec_ptr].load(std::memory_order_relaxed);
 }
 
+Dictionary AudioStreamPlaybackDynamic::capture_telemetry_snapshot() const {
+	Dictionary out;
+	out["playing"] = active;
+	out["peak_l"] = telemetry.peak_l.load(std::memory_order_relaxed);
+	out["peak_r"] = telemetry.peak_r.load(std::memory_order_relaxed);
+
+	Ref<AudioStreamDynamic::CompiledPatch> mp;
+	Vector<Variant> params_copy;
+	{
+		MutexLock lock(pending_swap_mutex);
+		mp = main_patch;
+		params_copy = main_param_values;
+	}
+
+	Dictionary params_dict;
+	Dictionary node_scalar;
+	Dictionary node_rms;
+	Dictionary node_gain;
+	Dictionary node_trig;
+	Dictionary node_voices;
+
+	if (mp.is_valid()) {
+		const uint32_t pcount = MIN((uint32_t)mp->params.size(), (uint32_t)params_copy.size());
+		for (uint32_t i = 0; i < pcount; i++) {
+			if (mp->params[i].type != AudioStreamDynamic::PARAM_TRIGGER) {
+				params_dict[String(mp->params[i].name)] = params_copy[i];
+			}
+		}
+
+		if (audio_patch_version.load(std::memory_order_acquire) == mp->version) {
+			const uint32_t ncount = MIN((uint32_t)mp->nodes.size(), (uint32_t)MAX_TELEMETRY_NODES);
+			for (uint32_t exec_idx = 0; exec_idx < ncount; exec_idx++) {
+				const int nid = mp->nodes[exec_idx].node_id;
+				if (nid < 0) {
+					continue;
+				}
+				node_scalar[nid] = telemetry.node_scalar_val[exec_idx].load(std::memory_order_relaxed);
+				node_rms[nid] = telemetry.node_audio_rms[exec_idx].load(std::memory_order_relaxed);
+				node_gain[nid] = telemetry.node_gain[exec_idx].load(std::memory_order_relaxed);
+				node_trig[nid] = (int64_t)telemetry.node_trigger_counter[exec_idx].load(std::memory_order_relaxed);
+				node_voices[nid] = (int)telemetry.node_active_voices[exec_idx].load(std::memory_order_relaxed);
+			}
+		}
+	}
+
+	out["params"] = params_dict;
+	out["node_scalar"] = node_scalar;
+	out["node_rms"] = node_rms;
+	out["node_gain"] = node_gain;
+	out["node_trig"] = node_trig;
+	out["node_voices"] = node_voices;
+	return out;
+}
+
 void AudioStreamPlaybackDynamic::_drain_commands() {
 	ParamCommand cmd;
 	while (cmd_ring.pop(cmd)) {
+		if (cmd.patch_generation != audio_generation) {
+			continue;
+		}
 		if (cmd.param_idx >= param_values.size()) {
 			continue;
 		}
@@ -948,7 +1410,9 @@ void AudioStreamPlaybackDynamic::_compute_virtualization_gains() {
 				}
 			} break;
 			case AudioStreamDynamic::KIND_BIQUAD_FILTER:
-			case AudioStreamDynamic::KIND_DISTORTION: {
+			case AudioStreamDynamic::KIND_DISTORTION:
+			case AudioStreamDynamic::KIND_GAIN:
+			case AudioStreamDynamic::KIND_EQUALIZER: {
 				if (cn.in_audio_src_exec[0] >= 0) {
 					node_effective_gain[cn.in_audio_src_exec[0]] = MAX(node_effective_gain[cn.in_audio_src_exec[0]], g);
 				}
@@ -977,6 +1441,10 @@ void AudioStreamPlaybackDynamic::_compute_virtualization_gains() {
 }
 
 int AudioStreamPlaybackDynamic::mix(AudioFrame *p_buffer, float p_rate_scale, int p_frames) {
+	if (has_pending_swap.load(std::memory_order_acquire)) {
+		_apply_pending_swap_audio_thread();
+	}
+
 	if (!active || patch.is_null() || patch->output_exec_idx < 0 || p_frames <= 0) {
 		for (int i = 0; i < p_frames; i++) {
 			p_buffer[i] = AudioFrame(0.0f, 0.0f);
@@ -1396,12 +1864,14 @@ void AudioStreamPlaybackDynamic::_mix_block(AudioFrame *p_out, float p_rate_scal
 
 				if (_read_trigger_in(cn, 0)) {
 					st.phase = 0.0;
+					st.stitch_dir = 1;
 					st.crossfade_progress = 1.0f;
 					if (a_intro) {
 						st.stitch_stage = 1;
 						st.playing = true;
 					} else if (a_loop) {
 						st.stitch_stage = 2;
+						_init_voice_pos(0.0, a_loop, true, cn.respect_import_loop, st.phase, st.stitch_dir);
 						st.playing = true;
 					} else if (a_outro) {
 						st.stitch_stage = 3;
@@ -1449,15 +1919,16 @@ void AudioStreamPlaybackDynamic::_mix_block(AudioFrame *p_out, float p_rate_scal
 							break;
 						}
 						const double step = ((double)cur->sample_rate / (double)sample_rate) * (double)pitch * (double)p_rate_scale;
-						if (st.phase >= (double)cur->frame_count) {
+						if (st.stitch_stage != 2 && st.phase >= (double)cur->frame_count) {
 							if (st.stitch_stage == 1) {
 								if (a_loop) {
 									st.stitch_stage = 2;
-									st.phase = Math::fposmod(st.phase - (double)cur->frame_count, (double)a_loop->frame_count);
+									_init_voice_pos(st.phase - (double)cur->frame_count, a_loop, true, cn.respect_import_loop, st.phase, st.stitch_dir);
 									cur = a_loop;
 								} else if (a_outro) {
 									st.stitch_stage = 3;
 									st.phase -= (double)cur->frame_count;
+									st.stitch_dir = 1;
 									cur = a_outro;
 								} else {
 									st.playing = false;
@@ -1468,8 +1939,6 @@ void AudioStreamPlaybackDynamic::_mix_block(AudioFrame *p_out, float p_rate_scal
 									}
 									break;
 								}
-							} else if (st.stitch_stage == 2) {
-								st.phase = Math::fposmod(st.phase, (double)cur->frame_count);
 							} else {
 								st.playing = false;
 								st.stitch_stage = 0;
@@ -1481,9 +1950,15 @@ void AudioStreamPlaybackDynamic::_mix_block(AudioFrame *p_out, float p_rate_scal
 							}
 						}
 
+						DynamicPcmAsset::LoopMode cur_loop_mode = DynamicPcmAsset::LOOP_DISABLED;
+						double cur_lb = 0.0, cur_le = (double)cur->frame_count;
+						if (st.stitch_stage == 2) {
+							_resolve_loop_params(cur, true, cn.respect_import_loop, cur_loop_mode, cur_lb, cur_le);
+						}
+
 						if (!virtualized) {
 							float l = 0.0f, r = 0.0f;
-							_sample_asset_frame(cur, st.phase, false, l, r);
+							_sample_asset_frame(cur, st.phase, false, l, r, cur_loop_mode, (uint32_t)cur_lb, (uint32_t)cur_le);
 							if (st.crossfade_progress < 1.0f) {
 								const DynamicPcmAsset *prev = (st.prev_clip == 1) ? a_intro : a_loop;
 								float pl = 0.0f, pr = 0.0f;
@@ -1501,7 +1976,12 @@ void AudioStreamPlaybackDynamic::_mix_block(AudioFrame *p_out, float p_rate_scal
 							out[f] = AudioFrame(l, r);
 							peak_sq = MAX(peak_sq, l * l + r * r);
 						}
-						st.phase += step;
+						if (st.stitch_stage == 2) {
+							bool dummy_fin = false;
+							_advance_voice_pos(st.phase, st.stitch_dir, step, cur, true, cn.respect_import_loop, dummy_fin);
+						} else {
+							st.phase += step;
+						}
 					}
 					if (!virtualized) {
 						audio_buf_silent[cn.out_audio_buf] = (peak_sq < 1e-10f) ? 1 : 0;
@@ -1865,6 +2345,7 @@ void AudioStreamPlaybackDynamic::_mix_block(AudioFrame *p_out, float p_rate_scal
 					}
 					const AudioFrame *src = audio_buffers.ptr() + in_buf * BLOCK_SIZE;
 					AudioFrame *out = audio_buffers.ptr() + cn.out_audio_buf * BLOCK_SIZE;
+					float peak_sq = 0.0f;
 					for (int f = 0; f < p_frames; f++) {
 						const float xl = src[f].left;
 						const float yl = st.bq_b0 * xl + st.bq_z1_l;
@@ -1877,47 +2358,536 @@ void AudioStreamPlaybackDynamic::_mix_block(AudioFrame *p_out, float p_rate_scal
 						st.bq_z2_r = st.bq_b2 * xr - st.bq_a2 * yr;
 
 						out[f] = AudioFrame(yl, yr);
+						peak_sq = MAX(peak_sq, yl * yl + yr * yr);
 					}
 					if (std::abs(st.bq_z1_l) < 1e-20f) st.bq_z1_l = 0.0f;
 					if (std::abs(st.bq_z2_l) < 1e-20f) st.bq_z2_l = 0.0f;
 					if (std::abs(st.bq_z1_r) < 1e-20f) st.bq_z1_r = 0.0f;
 					if (std::abs(st.bq_z2_r) < 1e-20f) st.bq_z2_r = 0.0f;
-					audio_buf_silent[cn.out_audio_buf] = 0;
+					audio_buf_silent[cn.out_audio_buf] = (peak_sq < 1e-10f) ? 1 : 0;
+					if (exec_idx < MAX_TELEMETRY_NODES) {
+						telemetry.node_audio_rms[exec_idx].store(std::sqrt(peak_sq * 0.5f), std::memory_order_relaxed);
+					}
 				}
 			} break;
 
 			case AudioStreamDynamic::KIND_DISTORTION: {
 				const int16_t in_buf = cn.in_audio_bufs[0];
 				if (!virtualized && cn.out_audio_buf >= 0 && in_buf >= 0 && !audio_buf_silent[in_buf]) {
-					const float drive = CLAMP(_read_scalar_as_float(cn.in_scalars[0], cn.fparams[0]), 0.01f, 100.0f);
+					const float drive = CLAMP(_read_scalar_as_float(cn.in_scalars[0], cn.fparams[0]), 0.0f, 10.0f);
 					const float mix_v = CLAMP(_read_scalar_as_float(cn.in_scalars[1], cn.fparams[1]), 0.0f, 1.0f);
 					const float out_g = cn.fparams[2];
-					const AudioFrame *src = audio_buffers.ptr() + in_buf * BLOCK_SIZE;
-					AudioFrame *out = audio_buffers.ptr() + cn.out_audio_buf * BLOCK_SIZE;
+					const float pre_lin = (float)Math::db_to_linear(cn.fparams[3]);
+					const float tone_hz = cn.fparams[4];
+					const bool auto_g = cn.flag0;
 
-					auto shape_sample = [drive, mode = cn.mode](float x) -> float {
-						const float d = x * drive;
-						switch (mode) {
+					const bool use_tone = (tone_hz < 19500.0f);
+					const float lp_a = use_tone ? (1.0f - std::exp(-DYNAMIC_TAU * CLAMP(tone_hz, 200.0f, sample_rate * 0.45f) / sample_rate)) : 1.0f;
+
+					const float d_norm = CLAMP(drive, 0.0f, 1.0f);
+					const float target_bits = CLAMP(cn.fparams[5], 1.0f, 16.0f);
+					const float target_hz = CLAMP(cn.fparams[6], 500.0f, sample_rate);
+					const float eff_bits = Math::lerp(16.0f, target_bits, std::sqrt(d_norm));
+					const bool do_quant = (eff_bits < 15.95f);
+					const float crush_levels = std::pow(2.0f, eff_bits - 1.0f);
+					const float inv_crush = 1.0f / MAX(1.0f, crush_levels);
+					const float eff_rate = (target_hz >= sample_rate * 0.99f) ? sample_rate : (sample_rate * std::pow(target_hz / sample_rate, d_norm));
+					const float hold_inc = CLAMP(eff_rate / sample_rate, 0.001f, 1.0f);
+
+					// Precompute mode gain & loudness compensation so distortion adds harmonics
+					// instead of just acting as a volume boost on quiet game SFX.
+					float mode_g = 1.0f;
+					float comp = 1.0f;
+					float clip_thresh = 1.0f;
+					float ws_k = 0.0f;
+					switch (cn.mode) {
+						case AudioStreamDynamicNodeDistortion::DRIVE_TANH:
+							mode_g = 1.0f + drive * drive * 40.0f;
+							comp = auto_g ? (0.5f / MAX(0.5f, std::tanh(0.5f * mode_g))) : 1.0f;
+							break;
+						case AudioStreamDynamicNodeDistortion::DRIVE_ATAN:
+							mode_g = 1.0f + drive * drive * 60.0f;
+							comp = auto_g ? (0.55f / MAX(0.55f, (2.0f / DYNAMIC_PI) * std::atan(0.55f * mode_g))) : 1.0f;
+							break;
+						case AudioStreamDynamicNodeDistortion::DRIVE_HARD_CLIP:
+							clip_thresh = CLAMP(1.0f - d_norm * 0.92f, 0.04f, 1.0f);
+							mode_g = 1.0f + drive * drive * 24.0f;
+							comp = auto_g ? Math::lerp(1.0f, 0.55f, CLAMP(drive * 2.0f, 0.0f, 1.0f)) : 1.0f;
+							break;
+						case AudioStreamDynamicNodeDistortion::DRIVE_FOLD:
+							mode_g = 1.0f + drive * drive * 24.0f;
+							comp = auto_g ? (0.6f / MAX(0.6f, MIN(1.0f, 0.6f * mode_g))) : 1.0f;
+							break;
+						case AudioStreamDynamicNodeDistortion::DRIVE_OVERDRIVE:
+							mode_g = 1.0f + drive * drive * 32.0f;
+							comp = auto_g ? (0.52f / MAX(0.52f, std::tanh(0.52f * mode_g))) : 1.0f;
+							break;
+						case AudioStreamDynamicNodeDistortion::DRIVE_WAVESHAPE: {
+							const float dw = CLAMP(drive, 0.0f, 0.99f);
+							mode_g = 1.0f + drive * drive * 12.0f;
+							ws_k = (2.0f * dw) / (1.0f - dw);
+							const float ref_in = 0.55f * mode_g;
+							const float ref_out = ((1.0f + ws_k) * ref_in) / (1.0f + ws_k * ref_in);
+							comp = auto_g ? (0.55f / MAX(0.55f, ref_out)) : 1.0f;
+						} break;
+						default:
+							break;
+					}
+
+					const float asym = CLAMP(drive, 0.0f, 1.0f);
+					const float neg_scale = 1.0f + 0.45f * asym;
+					const float neg_bias = 0.12f * asym;
+					const float tanh_bias = std::tanh(neg_bias);
+					auto shape_sample = [&](float x) -> float {
+						switch (cn.mode) {
 							case AudioStreamDynamicNodeDistortion::DRIVE_TANH:
-								return std::tanh(d);
+								return std::tanh(x * mode_g) * comp;
 							case AudioStreamDynamicNodeDistortion::DRIVE_ATAN:
-								return (2.0f / DYNAMIC_PI) * std::atan(d);
+								return (2.0f / DYNAMIC_PI) * std::atan(x * mode_g) * comp;
 							case AudioStreamDynamicNodeDistortion::DRIVE_HARD_CLIP:
-								return CLAMP(d, -1.0f, 1.0f);
+								return (CLAMP(x * mode_g, -clip_thresh, clip_thresh) / clip_thresh) * comp;
 							case AudioStreamDynamicNodeDistortion::DRIVE_FOLD:
-								return std::sin(d);
+								return std::sin(x * mode_g * (DYNAMIC_PI * 0.5f)) * comp;
+							case AudioStreamDynamicNodeDistortion::DRIVE_OVERDRIVE: {
+								const float d = x * mode_g;
+								const float y = (d >= 0.0f) ? std::tanh(d) : (std::tanh(d * neg_scale + neg_bias) - tanh_bias);
+								return y * comp;
+							}
+							case AudioStreamDynamicNodeDistortion::DRIVE_WAVESHAPE: {
+								const float d = x * mode_g;
+								return (((1.0f + ws_k) * d) / (1.0f + ws_k * std::abs(d))) * comp;
+							}
 							default:
-								return std::tanh(d);
+								return std::tanh(x * mode_g) * comp;
 						}
 					};
 
+					const AudioFrame *src = audio_buffers.ptr() + in_buf * BLOCK_SIZE;
+					AudioFrame *out = audio_buffers.ptr() + cn.out_audio_buf * BLOCK_SIZE;
+					float peak_sq = 0.0f;
+
 					for (int f = 0; f < p_frames; f++) {
-						const float wl = shape_sample(src[f].left);
-						const float wr = shape_sample(src[f].right);
-						out[f].left = (src[f].left * (1.0f - mix_v) + wl * mix_v) * out_g;
-						out[f].right = (src[f].right * (1.0f - mix_v) + wr * mix_v) * out_g;
+						const float dry_l = src[f].left;
+						const float dry_r = src[f].right;
+						float wl = 0.0f;
+						float wr = 0.0f;
+						if (cn.mode == AudioStreamDynamicNodeDistortion::DRIVE_BITCRUSH) {
+							if (d_norm <= 0.0001f) {
+								wl = dry_l * pre_lin;
+								wr = dry_r * pre_lin;
+							} else {
+								auto quantize_sample = [&](float v) -> float {
+									return do_quant ? (std::round(v * crush_levels) * inv_crush) : v;
+								};
+								if (hold_inc >= 0.999f) {
+									wl = quantize_sample(dry_l * pre_lin);
+									wr = quantize_sample(dry_r * pre_lin);
+								} else {
+									st.dist_hold_phase += hold_inc;
+									if (st.dist_hold_phase >= 1.0f) {
+										st.dist_hold_phase -= std::floor(st.dist_hold_phase);
+										st.dist_hold_l = quantize_sample(dry_l * pre_lin);
+										st.dist_hold_r = quantize_sample(dry_r * pre_lin);
+									}
+									wl = st.dist_hold_l;
+									wr = st.dist_hold_r;
+								}
+							}
+						} else {
+							wl = shape_sample(dry_l * pre_lin);
+							wr = shape_sample(dry_r * pre_lin);
+						}
+
+						if (use_tone) {
+							st.dist_tone_l += (wl - st.dist_tone_l) * lp_a;
+							st.dist_tone_r += (wr - st.dist_tone_r) * lp_a;
+							wl = st.dist_tone_l;
+							wr = st.dist_tone_r;
+						}
+
+						const float ol = (dry_l * (1.0f - mix_v) + wl * mix_v) * out_g;
+						const float or_ = (dry_r * (1.0f - mix_v) + wr * mix_v) * out_g;
+						out[f] = AudioFrame(ol, or_);
+						peak_sq = MAX(peak_sq, ol * ol + or_ * or_);
 					}
-					audio_buf_silent[cn.out_audio_buf] = 0;
+
+					if (std::abs(st.dist_tone_l) < 1e-20f) st.dist_tone_l = 0.0f;
+					if (std::abs(st.dist_tone_r) < 1e-20f) st.dist_tone_r = 0.0f;
+					audio_buf_silent[cn.out_audio_buf] = (peak_sq < 1e-10f) ? 1 : 0;
+					if (exec_idx < MAX_TELEMETRY_NODES) {
+						telemetry.node_audio_rms[exec_idx].store(std::sqrt(peak_sq * 0.5f), std::memory_order_relaxed);
+						telemetry.node_scalar_val[exec_idx].store(drive, std::memory_order_relaxed);
+					}
+				}
+			} break;
+
+			case AudioStreamDynamic::KIND_EQUALIZER: {
+				const int16_t in_buf = cn.in_audio_bufs[0];
+				const int bc = CLAMP(cn.int_param, 2, AudioStreamDynamic::CompiledNode::MAX_EQ_BANDS);
+				if (!virtualized && cn.out_audio_buf >= 0 && in_buf >= 0 && !audio_buf_silent[in_buf] && cn.eq_pool_offset >= 0 && (uint32_t)(cn.eq_pool_offset + bc) <= eq_pool.size()) {
+					const AudioFrame *src = audio_buffers.ptr() + in_buf * BLOCK_SIZE;
+					AudioFrame *out = audio_buffers.ptr() + cn.out_audio_buf * BLOCK_SIZE;
+					const float mix_v = CLAMP(cn.fparams[0], 0.0f, 1.0f);
+					const float out_g = cn.fparams[1];
+
+					std::memcpy(out, src, sizeof(AudioFrame) * p_frames);
+
+					for (int b = 0; b < bc; b++) {
+						EqBandState &es = eq_pool[cn.eq_pool_offset + b];
+						const float gain_db = CLAMP(_read_scalar_as_float(cn.in_scalars[b], cn.eq_gains_db[b]), -24.0f, 24.0f);
+						if (std::abs(gain_db - es.last_gain_db) > 0.02f) {
+							es.last_gain_db = gain_db;
+							if (std::abs(gain_db) < 0.05f) {
+								es.bypass = true;
+								es.b0 = 1.0f;
+								es.b1 = 0.0f;
+								es.b2 = 0.0f;
+								es.a1 = 0.0f;
+								es.a2 = 0.0f;
+							} else {
+								es.bypass = false;
+								const float freq = CLAMP(cn.eq_freqs[b], 20.0f, sample_rate * 0.45f);
+								const float q = MAX(0.25f, cn.eq_q[b]);
+								const float A = std::pow(10.0f, gain_db / 40.0f);
+								const float w0 = DYNAMIC_TAU * (freq / sample_rate);
+								const float cos_w0 = std::cos(w0);
+								const float sin_w0 = std::sin(w0);
+								const float alpha = sin_w0 / (2.0f * q);
+
+								float b0 = 1.0f, b1 = 0.0f, b2 = 0.0f, a0 = 1.0f, a1 = 0.0f, a2 = 0.0f;
+								if (b == 0) {
+									// Low Shelf (RBJ)
+									const float two_sqA_a = 2.0f * std::sqrt(A) * alpha;
+									b0 = A * ((A + 1.0f) - (A - 1.0f) * cos_w0 + two_sqA_a);
+									b1 = 2.0f * A * ((A - 1.0f) - (A + 1.0f) * cos_w0);
+									b2 = A * ((A + 1.0f) - (A - 1.0f) * cos_w0 - two_sqA_a);
+									a0 = (A + 1.0f) + (A - 1.0f) * cos_w0 + two_sqA_a;
+									a1 = -2.0f * ((A - 1.0f) + (A + 1.0f) * cos_w0);
+									a2 = (A + 1.0f) + (A - 1.0f) * cos_w0 - two_sqA_a;
+								} else if (b == bc - 1) {
+									// High Shelf (RBJ)
+									const float two_sqA_a = 2.0f * std::sqrt(A) * alpha;
+									b0 = A * ((A + 1.0f) + (A - 1.0f) * cos_w0 + two_sqA_a);
+									b1 = -2.0f * A * ((A - 1.0f) + (A + 1.0f) * cos_w0);
+									b2 = A * ((A + 1.0f) + (A - 1.0f) * cos_w0 - two_sqA_a);
+									a0 = (A + 1.0f) - (A - 1.0f) * cos_w0 + two_sqA_a;
+									a1 = 2.0f * ((A - 1.0f) - (A + 1.0f) * cos_w0);
+									a2 = (A + 1.0f) - (A - 1.0f) * cos_w0 - two_sqA_a;
+								} else {
+									// Peaking EQ (RBJ)
+									b0 = 1.0f + alpha * A;
+									b1 = -2.0f * cos_w0;
+									b2 = 1.0f - alpha * A;
+									a0 = 1.0f + alpha / A;
+									a1 = -2.0f * cos_w0;
+									a2 = 1.0f - alpha / A;
+								}
+								const float inv_a0 = 1.0f / MAX(1e-6f, std::abs(a0)) * (a0 < 0.0f ? -1.0f : 1.0f);
+								es.b0 = b0 * inv_a0;
+								es.b1 = b1 * inv_a0;
+								es.b2 = b2 * inv_a0;
+								es.a1 = a1 * inv_a0;
+								es.a2 = a2 * inv_a0;
+							}
+						}
+
+						if (!es.bypass) {
+							for (int f = 0; f < p_frames; f++) {
+								const float xl = out[f].left;
+								const float yl = es.b0 * xl + es.z1_l;
+								es.z1_l = es.b1 * xl - es.a1 * yl + es.z2_l;
+								es.z2_l = es.b2 * xl - es.a2 * yl;
+
+								const float xr = out[f].right;
+								const float yr = es.b0 * xr + es.z1_r;
+								es.z1_r = es.b1 * xr - es.a1 * yr + es.z2_r;
+								es.z2_r = es.b2 * xr - es.a2 * yr;
+
+								out[f].left = yl;
+								out[f].right = yr;
+							}
+							if (std::abs(es.z1_l) < 1e-20f) es.z1_l = 0.0f;
+							if (std::abs(es.z2_l) < 1e-20f) es.z2_l = 0.0f;
+							if (std::abs(es.z1_r) < 1e-20f) es.z1_r = 0.0f;
+							if (std::abs(es.z2_r) < 1e-20f) es.z2_r = 0.0f;
+						}
+					}
+
+					float peak_sq = 0.0f;
+					for (int f = 0; f < p_frames; f++) {
+						const float ol = (src[f].left * (1.0f - mix_v) + out[f].left * mix_v) * out_g;
+						const float or_ = (src[f].right * (1.0f - mix_v) + out[f].right * mix_v) * out_g;
+						out[f] = AudioFrame(ol, or_);
+						peak_sq = MAX(peak_sq, ol * ol + or_ * or_);
+					}
+					audio_buf_silent[cn.out_audio_buf] = (peak_sq < 1e-10f) ? 1 : 0;
+					if (exec_idx < MAX_TELEMETRY_NODES) {
+						telemetry.node_audio_rms[exec_idx].store(std::sqrt(peak_sq * 0.5f), std::memory_order_relaxed);
+					}
+				} else if (cn.out_audio_buf >= 0) {
+					audio_buf_silent[cn.out_audio_buf] = 1;
+				}
+			} break;
+
+			case AudioStreamDynamic::KIND_FLOAT_CONSTANT: {
+				const float v = cn.fparams[0];
+				if (cn.out_float_slot >= 0) {
+					float_slots[cn.out_float_slot] = v;
+				}
+				if (exec_idx < MAX_TELEMETRY_NODES) {
+					telemetry.node_scalar_val[exec_idx].store(v, std::memory_order_relaxed);
+				}
+			} break;
+
+			case AudioStreamDynamic::KIND_MATH: {
+				const float a = _read_scalar_as_float(cn.in_scalars[0], cn.fparams[0]);
+				const float b = _read_scalar_as_float(cn.in_scalars[1], cn.fparams[1]);
+				float res = 0.0f;
+				switch (cn.mode) {
+					case AudioStreamDynamicNodeMath::OP_ADD:
+						res = a + b;
+						break;
+					case AudioStreamDynamicNodeMath::OP_SUBTRACT:
+						res = a - b;
+						break;
+					case AudioStreamDynamicNodeMath::OP_MULTIPLY:
+						res = a * b;
+						break;
+					case AudioStreamDynamicNodeMath::OP_DIVIDE:
+						res = (std::abs(b) > 1e-6f) ? (a / b) : 0.0f;
+						break;
+					case AudioStreamDynamicNodeMath::OP_POWER:
+						res = (a < 0.0f && b != std::floor(b)) ? 0.0f : std::pow(a, b);
+						break;
+					case AudioStreamDynamicNodeMath::OP_MODULO:
+						res = (std::abs(b) > 1e-6f) ? std::fmod(a, b) : 0.0f;
+						break;
+					case AudioStreamDynamicNodeMath::OP_MIN:
+						res = MIN(a, b);
+						break;
+					case AudioStreamDynamicNodeMath::OP_MAX:
+						res = MAX(a, b);
+						break;
+				}
+				if (!std::isfinite(res)) {
+					res = 0.0f;
+				}
+				if (cn.out_float_slot >= 0) {
+					float_slots[cn.out_float_slot] = res;
+				}
+				if (exec_idx < MAX_TELEMETRY_NODES) {
+					telemetry.node_scalar_val[exec_idx].store(res, std::memory_order_relaxed);
+				}
+			} break;
+
+			case AudioStreamDynamic::KIND_MATH_FUNC: {
+				const float x = _read_scalar_as_float(cn.in_scalars[0], cn.fparams[0]);
+				float res = 0.0f;
+				switch (cn.mode) {
+					case AudioStreamDynamicNodeMathFunc::FUNC_ABS:
+						res = std::abs(x);
+						break;
+					case AudioStreamDynamicNodeMathFunc::FUNC_NEGATE:
+						res = -x;
+						break;
+					case AudioStreamDynamicNodeMathFunc::FUNC_ONE_MINUS:
+						res = 1.0f - x;
+						break;
+					case AudioStreamDynamicNodeMathFunc::FUNC_SQRT:
+						res = std::sqrt(MAX(0.0f, x));
+						break;
+					case AudioStreamDynamicNodeMathFunc::FUNC_SQUARE:
+						res = x * x;
+						break;
+					case AudioStreamDynamicNodeMathFunc::FUNC_SIN:
+						res = std::sin(x);
+						break;
+					case AudioStreamDynamicNodeMathFunc::FUNC_COS:
+						res = std::cos(x);
+						break;
+					case AudioStreamDynamicNodeMathFunc::FUNC_FLOOR:
+						res = std::floor(x);
+						break;
+					case AudioStreamDynamicNodeMathFunc::FUNC_CEIL:
+						res = std::ceil(x);
+						break;
+					case AudioStreamDynamicNodeMathFunc::FUNC_ROUND:
+						res = std::round(x);
+						break;
+					case AudioStreamDynamicNodeMathFunc::FUNC_FRACT:
+						res = x - std::floor(x);
+						break;
+					case AudioStreamDynamicNodeMathFunc::FUNC_SIGN:
+						res = (x > 0.0f) ? 1.0f : ((x < 0.0f) ? -1.0f : 0.0f);
+						break;
+					case AudioStreamDynamicNodeMathFunc::FUNC_EXP:
+						res = std::exp(CLAMP(x, -40.0f, 40.0f));
+						break;
+					case AudioStreamDynamicNodeMathFunc::FUNC_LOG:
+						res = std::log(MAX(1e-6f, x));
+						break;
+					case AudioStreamDynamicNodeMathFunc::FUNC_DB_TO_LINEAR:
+						res = (float)Math::db_to_linear(CLAMP(x, -120.0f, 40.0f));
+						break;
+					case AudioStreamDynamicNodeMathFunc::FUNC_LINEAR_TO_DB:
+						res = (float)Math::linear_to_db(MAX(1e-6f, x));
+						break;
+					case AudioStreamDynamicNodeMathFunc::FUNC_SEMITONES_TO_PITCH:
+						res = std::pow(2.0f, CLAMP(x, -60.0f, 60.0f) / 12.0f);
+						break;
+				}
+				if (!std::isfinite(res)) {
+					res = 0.0f;
+				}
+				if (cn.out_float_slot >= 0) {
+					float_slots[cn.out_float_slot] = res;
+				}
+				if (exec_idx < MAX_TELEMETRY_NODES) {
+					telemetry.node_scalar_val[exec_idx].store(res, std::memory_order_relaxed);
+				}
+			} break;
+
+			case AudioStreamDynamic::KIND_CLAMP: {
+				const float v = _read_scalar_as_float(cn.in_scalars[0], cn.fparams[0]);
+				const float m0 = _read_scalar_as_float(cn.in_scalars[1], cn.fparams[1]);
+				const float m1 = _read_scalar_as_float(cn.in_scalars[2], cn.fparams[2]);
+				const float lo = MIN(m0, m1);
+				const float hi = MAX(m0, m1);
+				float res = CLAMP(v, lo, hi);
+				if (!std::isfinite(res)) {
+					res = 0.0f;
+				}
+				if (cn.out_float_slot >= 0) {
+					float_slots[cn.out_float_slot] = res;
+				}
+				if (exec_idx < MAX_TELEMETRY_NODES) {
+					telemetry.node_scalar_val[exec_idx].store(res, std::memory_order_relaxed);
+				}
+			} break;
+
+			case AudioStreamDynamic::KIND_LERP: {
+				const float a = _read_scalar_as_float(cn.in_scalars[0], cn.fparams[0]);
+				const float b = _read_scalar_as_float(cn.in_scalars[1], cn.fparams[1]);
+				const float t = _read_scalar_as_float(cn.in_scalars[2], cn.fparams[2]);
+				float res = 0.0f;
+				if (cn.mode == AudioStreamDynamicNodeLerp::MODE_LERP) {
+					const float t_eff = cn.flag0 ? CLAMP(t, 0.0f, 1.0f) : t;
+					res = a + (b - a) * t_eff;
+				} else if (cn.mode == AudioStreamDynamicNodeLerp::MODE_INVERSE_LERP) {
+					const float denom = b - a;
+					res = Math::is_zero_approx(denom) ? 0.0f : (t - a) / denom;
+					if (cn.flag0) {
+						res = CLAMP(res, 0.0f, 1.0f);
+					}
+				} else {
+					const float denom = b - a;
+					const float u = Math::is_zero_approx(denom) ? (t >= b ? 1.0f : 0.0f) : CLAMP((t - a) / denom, 0.0f, 1.0f);
+					res = u * u * (3.0f - 2.0f * u);
+				}
+				if (!std::isfinite(res)) {
+					res = 0.0f;
+				}
+				if (cn.out_float_slot >= 0) {
+					float_slots[cn.out_float_slot] = res;
+				}
+				if (exec_idx < MAX_TELEMETRY_NODES) {
+					telemetry.node_scalar_val[exec_idx].store(res, std::memory_order_relaxed);
+				}
+			} break;
+
+			case AudioStreamDynamic::KIND_COMPARE: {
+				const float a = _read_scalar_as_float(cn.in_scalars[0], cn.fparams[0]);
+				const float b = _read_scalar_as_float(cn.in_scalars[1], cn.fparams[1]);
+				bool res = false;
+				switch (cn.mode) {
+					case AudioStreamDynamicNodeCompare::CMP_GREATER:
+						res = a > b;
+						break;
+					case AudioStreamDynamicNodeCompare::CMP_GREATER_EQUAL:
+						res = a >= b;
+						break;
+					case AudioStreamDynamicNodeCompare::CMP_LESS:
+						res = a < b;
+						break;
+					case AudioStreamDynamicNodeCompare::CMP_LESS_EQUAL:
+						res = a <= b;
+						break;
+					case AudioStreamDynamicNodeCompare::CMP_EQUAL:
+						res = Math::is_equal_approx(a, b);
+						break;
+					case AudioStreamDynamicNodeCompare::CMP_NOT_EQUAL:
+						res = !Math::is_equal_approx(a, b);
+						break;
+				}
+				if (cn.out_bool_slot >= 0) {
+					bool_slots[cn.out_bool_slot] = res ? 1 : 0;
+				}
+				if (exec_idx < MAX_TELEMETRY_NODES) {
+					telemetry.node_scalar_val[exec_idx].store(res ? 1.0f : 0.0f, std::memory_order_relaxed);
+				}
+			} break;
+
+			case AudioStreamDynamic::KIND_SELECT: {
+				const bool cond = (cn.in_scalars[0].slot >= 0) ? (_read_scalar_as_float(cn.in_scalars[0], cn.flag0 ? 1.0f : 0.0f) >= 0.5f) : cn.flag0;
+				const float v_true = _read_scalar_as_float(cn.in_scalars[1], cn.fparams[0]);
+				const float v_false = _read_scalar_as_float(cn.in_scalars[2], cn.fparams[1]);
+				float res = cond ? v_true : v_false;
+				if (!std::isfinite(res)) {
+					res = 0.0f;
+				}
+				if (cn.out_float_slot >= 0) {
+					float_slots[cn.out_float_slot] = res;
+				}
+				if (exec_idx < MAX_TELEMETRY_NODES) {
+					telemetry.node_scalar_val[exec_idx].store(res, std::memory_order_relaxed);
+				}
+			} break;
+
+			case AudioStreamDynamic::KIND_GAIN: {
+				const int16_t in_buf = cn.in_audio_bufs[0];
+				const float g = MAX(0.0f, _read_scalar_as_float(cn.in_scalars[0], cn.fparams[0]));
+				if (!virtualized && cn.out_audio_buf >= 0 && in_buf >= 0 && !audio_buf_silent[in_buf] && g >= silence_thr) {
+					const AudioFrame *src = audio_buffers.ptr() + in_buf * BLOCK_SIZE;
+					AudioFrame *out = audio_buffers.ptr() + cn.out_audio_buf * BLOCK_SIZE;
+					float peak_sq = 0.0f;
+					for (int f = 0; f < p_frames; f++) {
+						const float l = src[f].left * g;
+						const float r = src[f].right * g;
+						out[f] = AudioFrame(l, r);
+						peak_sq = MAX(peak_sq, l * l + r * r);
+					}
+					audio_buf_silent[cn.out_audio_buf] = (peak_sq < 1e-10f) ? 1 : 0;
+					if (exec_idx < MAX_TELEMETRY_NODES) {
+						telemetry.node_audio_rms[exec_idx].store(std::sqrt(peak_sq * 0.5f), std::memory_order_relaxed);
+					}
+				} else if (cn.out_audio_buf >= 0) {
+					audio_buf_silent[cn.out_audio_buf] = 1;
+				}
+				if (exec_idx < MAX_TELEMETRY_NODES) {
+					telemetry.node_scalar_val[exec_idx].store(g, std::memory_order_relaxed);
+				}
+			} break;
+
+			case AudioStreamDynamic::KIND_REMAP: {
+				const float val = _read_scalar_as_float(cn.in_scalars[0], 0.0f);
+				const float in_min = _read_scalar_as_float(cn.in_scalars[1], cn.fparams[0]);
+				const float in_max = _read_scalar_as_float(cn.in_scalars[2], cn.fparams[1]);
+				const float out_min = _read_scalar_as_float(cn.in_scalars[3], cn.fparams[2]);
+				const float out_max = _read_scalar_as_float(cn.in_scalars[4], cn.fparams[3]);
+				const float denom = in_max - in_min;
+				float t = (Math::abs(denom) < 1e-6f) ? (val >= in_max ? 1.0f : 0.0f) : ((val - in_min) / denom);
+				if (cn.flag0) {
+					t = CLAMP(t, 0.0f, 1.0f);
+				}
+				float res = out_min + (out_max - out_min) * t;
+				if (!std::isfinite(res)) {
+					res = 0.0f;
+				}
+				if (cn.out_float_slot >= 0) {
+					float_slots[cn.out_float_slot] = res;
+				}
+				if (exec_idx < MAX_TELEMETRY_NODES) {
+					telemetry.node_scalar_val[exec_idx].store(res, std::memory_order_relaxed);
 				}
 			} break;
 
