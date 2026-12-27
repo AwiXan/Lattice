@@ -34,7 +34,7 @@ jobs:
             target: template_release
             bundle-name: godot_macos_release.arm64
             # Symbols go to a .dSYM next to the binary, which itself ships stripped.
-            scons-flags: production=yes debug_symbols=yes separate_debug_symbols=yes
+            scons-flags: production=yes lto=thin debug_symbols=yes separate_debug_symbols=yes
 
           - name: Debug template (arm64)
             target: template_debug
