@@ -882,6 +882,8 @@ void SceneShaderForwardMobile::init(const String p_defines) {
 
 		actions.render_mode_defines["micro_shadows_disabled"] = "#define MICRO_SHADOWS_DISABLED\n";
 		actions.render_mode_defines["cast_colored_shadows"] = "#define CAST_COLORED_SHADOWS\n";
+		actions.render_mode_defines["gi_disabled"] = "#define GI_DISABLED\n";
+		actions.render_mode_defines["fast_area_shadows"] = "#define FAST_AREA_SHADOWS\n";
 
 		actions.base_texture_binding_index = 1;
 		actions.texture_layout_set = RenderForwardMobile::MATERIAL_UNIFORM_SET;

@@ -1123,6 +1123,7 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 		local_vert += local_normal * shadow_len * area_lights.data[idx].shadow_normal_bias * (1.0 - abs(dot(local_normal, local_vert / shadow_len)));
 		shadow_len = length(local_vert);
 
+#ifndef FAST_AREA_SHADOWS
 		if (sc_use_light_soft_shadows() && area_lights.data[idx].soft_shadow_size > 0.0) {
 			// Soft shadow, after the extents and the shape of the emitter: each sample of the kernel is a point
 			// of the emitter, and is looked up where the ray from the surface to that point crosses the blockers.
@@ -1184,7 +1185,9 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 				// No blockers found, so no shadow.
 				shadow = half(1.0);
 			}
-		} else {
+		} else
+#endif
+		{
 			vec4 uv_rect = base_uv_rect;
 
 			vec3 shadow_sample = local_vert / shadow_len;
@@ -1225,7 +1228,7 @@ void light_process_area(uint idx, vec3 vertex, hvec3 eye_vec, hvec3 normal, vec3
 	vec3 ltc_specular_tex_color = vec3(1.0);
 	vec2 ltc_fresnel = vec2(0.0);
 	hvec3 fresnel_color = hvec3(0.0);
-#if !defined(SPECULAR_DISABLED) || (defined(LIGHT_CODE_USED) && defined(AREA_LIGHT_CODE_USED))
+#if !defined(SPECULAR_DISABLED)
 	mat3 ltc_specular_m_inv;
 	ltc_specular_matrix(vec3(normal), vec3(eye_vec), roughness, SAMPLER_LINEAR_CLAMP, ltc_lut1, ltc_lut2, ltc_specular_m_inv, ltc_fresnel);
 

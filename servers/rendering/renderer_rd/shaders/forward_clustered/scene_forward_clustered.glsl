@@ -1182,7 +1182,7 @@ layout(location = 2) out vec2 motion_vector;
 // the weight: zero when it lands nowhere on screen.
 // p_reach is how far it may go, in multiples of the surface's distance to the camera.
 vec4 screen_reflection_ray(vec3 p_vertex, vec3 p_normal, vec3 p_ray_dir, float p_reach, float p_footprint, int p_steps, float p_jitter, mat4 p_projection, mat4 p_inv_projection, float p_z_near, vec2 p_screen_pixel_size) {
-	const int REFINE_STEPS = 5;
+	const int REFINE_STEPS = 4;
 
 	// Coming back at the camera, it would land on sides the screen does not show.
 	float fade = 1.0 - smoothstep(0.0, 0.35, p_ray_dir.z);
@@ -1231,7 +1231,8 @@ vec4 screen_reflection_ray(vec3 p_vertex, vec3 p_normal, vec3 p_ray_dir, float p
 	float before = 0.0;
 	vec3 previous_position = ray_origin;
 	for (int i = 0; i < p_steps; i++) {
-		float along = (float(i) + 0.5 + p_jitter) / float(p_steps);
+		float u = (float(i) + 0.35 + p_jitter * 0.65) / float(p_steps);
+		float along = mix(u, u * u, 0.72);
 		vec2 uv = mix(uv_origin, uv_end, along);
 		vec3 ray_position = mix(origin_k, end_k, along) / mix(k_origin, k_end, along);
 		float scene_depth = textureLod(sampler2D(depth_buffer, SAMPLER_NEAREST_CLAMP), uv, 0.0).r;
@@ -1301,7 +1302,7 @@ vec4 screen_reflection(vec3 p_vertex, vec3 p_normal, vec3 p_view, float p_roughn
 
 	// About a pixel of spread at a typical distance: the mirrored ray alone.
 	if (cone_tan < 0.004) {
-		return screen_reflection_ray(p_vertex, p_normal, mirrored, p_reach, cone_tan, 48, noise, p_projection, p_inv_projection, p_z_near, p_screen_pixel_size);
+		return screen_reflection_ray(p_vertex, p_normal, mirrored, p_reach, cone_tan, 24, noise, p_projection, p_inv_projection, p_z_near, p_screen_pixel_size);
 	}
 
 	const int RAYS = 4;
@@ -1315,7 +1316,7 @@ vec4 screen_reflection(vec3 p_vertex, vec3 p_normal, vec3 p_view, float p_roughn
 		vec3 ray_dir = normalize(mirrored + (tangent * cos(angle) + bitangent * sin(angle)) * radius);
 		// Into the surface it would see itself: back out of it, as a rough one scatters.
 		ray_dir = dot(ray_dir, p_normal) < 0.0 ? reflect(ray_dir, p_normal) : ray_dir;
-		reflection += screen_reflection_ray(p_vertex, p_normal, ray_dir, p_reach, cone_tan * inversesqrt(float(RAYS)), 24, fract(noise + float(i) * 0.618034), p_projection, p_inv_projection, p_z_near, p_screen_pixel_size);
+		reflection += screen_reflection_ray(p_vertex, p_normal, ray_dir, p_reach, cone_tan * inversesqrt(float(RAYS)), 14, fract(noise + float(i) * 0.618034), p_projection, p_inv_projection, p_z_near, p_screen_pixel_size);
 	}
 	return reflection / float(RAYS);
 #endif // USE_MULTIVIEW
@@ -2225,6 +2226,7 @@ void fragment_shader(in SceneData scene_data) {
 		}
 	}
 #else
+#ifndef GI_DISABLED
 
 	if (sc_use_forward_gi() && bool(instances.data[instance_index].flags & INSTANCE_FLAGS_USE_HDDAGI)) { //has lightmap capture
 
@@ -2425,6 +2427,7 @@ void fragment_shader(in SceneData scene_data) {
 		ambient_light = mix(ambient_light, buffer_ambient, buffer_blend.r);
 		indirect_specular_light = mix(indirect_specular_light, buffer_reflection, buffer_blend.g);
 	}
+#endif // !GI_DISABLED
 #endif // !USE_LIGHTMAP
 
 	if (bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_SSAO)) {
@@ -2603,6 +2606,7 @@ void fragment_shader(in SceneData scene_data) {
 #endif
 		ambient_light *= albedo.rgb;
 
+#ifndef GI_DISABLED
 		if (bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_SSIL)) {
 #ifdef USE_MULTIVIEW
 			vec4 ssil = textureLod(sampler2DArray(ssil_buffer, SAMPLER_LINEAR_CLAMP), vec3(screen_uv, ViewIndex), 0.0);
@@ -2612,6 +2616,7 @@ void fragment_shader(in SceneData scene_data) {
 			ambient_light *= 1.0 - ssil.a;
 			ambient_light += ssil.rgb * albedo.rgb;
 		}
+#endif // !GI_DISABLED
 
 		//process ssr
 		if (bool(implementation_data.ss_effects_flags & SCREEN_SPACE_EFFECTS_FLAGS_USE_SSR)) {
@@ -2659,17 +2664,20 @@ void fragment_shader(in SceneData scene_data) {
 		// Anything on screen, however far.
 		const float reflection_reach = 64.0;
 #endif
-		if (trace_reflection) {
+		if (trace_reflection && roughness < 0.7 && (specular > 0.001 || metallic > 0.001)) {
 			vec4 traced_reflection = screen_reflection(vertex, normal, view, roughness, reflection_reach, projection_matrix, inv_projection_matrix, scene_data.z_near, scene_data.screen_pixel_size, scene_data.taa_jitter != vec2(0.0) ? mod(scene_data.taa_frame_count, 64.0) * 5.588238 : 0.0);
 			// A rough surface spread its rays differently in each pixel: the four of a
 			// 2x2 quad, averaged through the derivatives, make a smoother reflection.
 			// Smooth ones keep their own pixel, as sharp as a mirror.
-			vec4 reflection_across = dFdxFine(traced_reflection);
-			vec4 reflection_down = dFdyFine(traced_reflection);
-			vec4 reflection_diagonal = dFdyFine(reflection_across);
-			vec2 quad_side = 1.0 - 2.0 * mod(floor(gl_FragCoord.xy), 2.0);
-			vec4 quad_reflection = traced_reflection + 0.5 * (quad_side.x * reflection_across + quad_side.y * reflection_down) + 0.25 * quad_side.x * quad_side.y * reflection_diagonal;
-			traced_reflection = mix(traced_reflection, clamp(quad_reflection, vec4(0.0), vec4(vec3(1e6), 1.0)), smoothstep(0.08, 0.2, roughness));
+			float quad_blend = smoothstep(0.08, 0.2, roughness);
+			if (subgroupMax(quad_blend) > 0.0) {
+				vec4 reflection_across = dFdxFine(traced_reflection);
+				vec4 reflection_down = dFdyFine(traced_reflection);
+				vec4 reflection_diagonal = dFdyFine(reflection_across);
+				vec2 quad_side = 1.0 - 2.0 * mod(floor(gl_FragCoord.xy), 2.0);
+				vec4 quad_reflection = traced_reflection + 0.5 * (quad_side.x * reflection_across + quad_side.y * reflection_down) + 0.25 * quad_side.x * quad_side.y * reflection_diagonal;
+				traced_reflection = mix(traced_reflection, clamp(quad_reflection, vec4(0.0), vec4(vec3(1e6), 1.0)), quad_blend);
+			}
 #ifdef USE_SHADOW_CATCHER
 			indirect_specular_light = traced_reflection.rgb;
 #else
